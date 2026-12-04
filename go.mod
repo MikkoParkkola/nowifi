@@ -1,6 +1,6 @@
 module github.com/MikkoParkkola/nowifi
 
-go 1.26.9
+go 1.26.11
 
 require (
 	github.com/charmbracelet/bubbles v1.0.0
@@ -11,7 +11,7 @@ require (
 	github.com/quic-go/webtransport-go v0.11.1
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.58.0
-	golang.org/x/net v0.61.0
+	golang.org/x/net v0.62.0
 	golang.org/x/term v0.47.0
 )
 
