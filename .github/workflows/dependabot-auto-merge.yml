@@ -1,19 +1,39 @@
 name: Dependabot auto-merge
 
-# Hands-off dependency maintenance: auto-merge patch + minor dependabot PRs
-# once CI passes. Major/breaking bumps are left open for human review.
-# Safe pattern: reads metadata + merges only; never checks out or runs PR code.
+# Hands-off dependency maintenance: merge patch + minor dependabot PRs once the
+# required checks pass. Major/breaking bumps are left open for human review.
+#
+# The trigger is pull_request since, from 2026-12-02, GitHub blocks
+# pull_request_target in public repos by default (unless an Actions event policy
+# allows it). With pull_request, this file and its action pins are
+# read from the PR, so the write token is kept away from third-party code:
+# - `metadata` runs dependabot/fetch-metadata holding a read-only token.
+# - `auto-merge` holds the write token, has no `uses:` steps, runs only gh,
+#   and skips any PR that changes a fetch-metadata pin (that PR's metadata
+#   came from the very action version it proposes).
+# Fork PRs only ever get a read-only token, both jobs skip runs Dependabot did
+# not trigger, and the PR's files are never checked out.
 
-on: pull_request_target
+on: pull_request
 
-permissions:
-  contents: write
-  pull-requests: write
+# A newer push to the same PR cancels the older run's wait; the newer run judges.
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
 
 jobs:
-  auto-merge:
-    if: ${{ github.actor == 'dependabot[bot]' }}
+  metadata:
     runs-on: ubuntu-latest
+    if: ${{ github.actor == 'dependabot[bot]' }}
+    # Bounds a hung action: on timeout auto-merge still runs and holds the PR.
+    timeout-minutes: 5
+    outputs:
+      update-type: ${{ steps.meta.outputs.update-type }}
+    permissions:
+      pull-requests: read
+      contents: read
     steps:
       - name: Fetch dependabot metadata
         id: meta
@@ -21,9 +41,73 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Enable auto-merge for patch + minor
-        if: ${{ steps.meta.outputs.update-type == 'version-update:semver-patch' || steps.meta.outputs.update-type == 'version-update:semver-minor' }}
-        run: gh pr merge --auto --squash "$PR_URL"
+  auto-merge:
+    needs: metadata
+    # always(): it also runs when metadata fails, and the empty update type then
+    # holds the PR. It never arms GitHub auto-merge: a pending auto-merge request
+    # would outlive a later push by someone else, whose run this job skips. It
+    # waits for the required checks instead and merges only the head it judged.
+    if: ${{ always() && github.actor == 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    # Bounds the wait for the required checks; on timeout the PR stays open.
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      statuses: read
+    steps:
+      - name: Merge patch + minor after required checks, hold everything else
+        run: |
+          set -euo pipefail
+          hold() {
+            echo "::notice::Held for a human: $1"
+            exit 0
+          }
+          case "$UPDATE_TYPE" in
+            version-update:semver-patch | version-update:semver-minor) ;;
+            *) hold "update type is '${UPDATE_TYPE}'" ;;
+          esac
+          pr_diff="$(gh pr diff "$PR_URL")" || hold "the PR diff could not be read"
+          # Here-string, not a pipe: under pipefail an early-exiting grep -q could SIGPIPE the writer.
+          if grep -Eq '^[+-].*dependabot/fetch-metadata@' <<< "$pr_diff"; then
+            hold "it changes a dependabot/fetch-metadata pin"
+          fi
+          # Waits for every check main's branch protection requires, by name: these
+          # three strings must match its required contexts exactly. This job is not
+          # one, so it never waits on itself. A check not reported yet counts as
+          # pending, a failed or cancelled one holds the PR, and timeout-minutes
+          # bounds the wait.
+          required=("lint" "OSV vulnerability scan" "test")
+          err_file="${RUNNER_TEMP}/gh-checks.err"
+          while :; do
+            # gh's exit status is non-zero while checks are pending, so the per-name
+            # buckets decide; its stderr is kept for the log line below.
+            rows="$(gh pr checks "$PR_URL" --required --json name,bucket --jq '.[] | "\(.bucket)\t\(.name)"' 2>"$err_file")" || true
+            passed=0
+            for name in "${required[@]}"; do
+              bucket="$(awk -F '\t' -v n="$name" '$2 == n { print $1; exit }' <<< "$rows")"
+              case "$bucket" in
+                fail | cancel) hold "required check '${name}' ended '${bucket}'" ;;
+                pass | skipping) passed=$((passed + 1)) ;;
+              esac
+            done
+            if [ "$passed" -eq "${#required[@]}" ]; then
+              break
+            fi
+            echo "waiting: $(tr '\t\n' '= ' <<< "$rows") gh stderr: $(tail -c 300 "$err_file" 2>/dev/null | tr '\n' ' ')"
+            sleep 30
+          done
+          # The checks read above belong to the PR's current head; merge only if
+          # that is still the head this run judged. A newer push gets its own run.
+          head_now="$(gh pr view "$PR_URL" --json headRefOid --jq .headRefOid)"
+          if [ "$head_now" != "$HEAD_SHA" ]; then
+            hold "the PR moved to ${head_now} while its checks ran"
+          fi
+          # --match-head-commit closes the last gap: GitHub refuses if the head moved since.
+          gh pr merge --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
         env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          UPDATE_TYPE: ${{ needs.metadata.outputs.update-type }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
