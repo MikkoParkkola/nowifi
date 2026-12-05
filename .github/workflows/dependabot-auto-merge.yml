@@ -73,19 +73,29 @@ jobs:
           if grep -Eq '^[+-].*dependabot/fetch-metadata@' <<< "$pr_diff"; then
             hold "it changes a dependabot/fetch-metadata pin"
           fi
-          # Required checks only (lint, OSV scan, test): this job is not one, so it
-          # never waits on itself. Checks not reported yet count as pending, any
-          # failure or cancellation holds the PR, and timeout-minutes bounds the wait.
+          # Waits for every check main's branch protection requires, by name: these
+          # three strings must match its required contexts exactly. This job is not
+          # one, so it never waits on itself. A check not reported yet counts as
+          # pending, a failed or cancelled one holds the PR, and timeout-minutes
+          # bounds the wait.
+          required=("lint" "OSV vulnerability scan" "test")
+          err_file="${RUNNER_TEMP}/gh-checks.err"
           while :; do
-            # The buckets decide, not gh's exit status (it is non-zero while checks are
-            # pending, failed or not yet reported); empty output means none reported.
-            buckets="$(gh pr checks "$PR_URL" --required --json bucket --jq '[.[].bucket] | join(" ")' 2>/dev/null)" || true
-            case " $buckets " in
-              *" fail "* | *" cancel "*) hold "a required check failed or was cancelled" ;;
-            esac
-            if [ -n "$buckets" ] && ! grep -q pending <<< "$buckets"; then
+            # gh's exit status is non-zero while checks are pending, so the per-name
+            # buckets decide; its stderr is kept for the log line below.
+            rows="$(gh pr checks "$PR_URL" --required --json name,bucket --jq '.[] | "\(.bucket)\t\(.name)"' 2>"$err_file")" || true
+            passed=0
+            for name in "${required[@]}"; do
+              bucket="$(awk -F '\t' -v n="$name" '$2 == n { print $1; exit }' <<< "$rows")"
+              case "$bucket" in
+                fail | cancel) hold "required check '${name}' ended '${bucket}'" ;;
+                pass | skipping) passed=$((passed + 1)) ;;
+              esac
+            done
+            if [ "$passed" -eq "${#required[@]}" ]; then
               break
             fi
+            echo "waiting: $(tr '\t\n' '= ' <<< "$rows") gh stderr: $(tail -c 300 "$err_file" 2>/dev/null | tr '\n' ' ')"
             sleep 30
           done
           # The checks read above belong to the PR's current head; merge only if
