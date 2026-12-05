@@ -16,6 +16,11 @@ name: Dependabot auto-merge
 
 on: pull_request
 
+# A newer push to the same PR cancels the older run's wait; the newer run judges.
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 permissions: {}
 
 jobs:
@@ -69,9 +74,20 @@ jobs:
             hold "it changes a dependabot/fetch-metadata pin"
           fi
           # Required checks only (lint, OSV scan, test): this job is not one, so it
-          # never waits on itself. Any failure, or none reported yet, holds the PR.
-          gh pr checks "$PR_URL" --required --watch --fail-fast --interval 30 ||
-            hold "required checks did not all pass"
+          # never waits on itself. Checks not reported yet count as pending, any
+          # failure or cancellation holds the PR, and timeout-minutes bounds the wait.
+          while :; do
+            # The buckets decide, not gh's exit status (it is non-zero while checks are
+            # pending, failed or not yet reported); empty output means none reported.
+            buckets="$(gh pr checks "$PR_URL" --required --json bucket --jq '[.[].bucket] | join(" ")' 2>/dev/null)" || true
+            case " $buckets " in
+              *" fail "* | *" cancel "*) hold "a required check failed or was cancelled" ;;
+            esac
+            if [ -n "$buckets" ] && ! grep -q pending <<< "$buckets"; then
+              break
+            fi
+            sleep 30
+          done
           # The checks read above belong to the PR's current head; merge only if
           # that is still the head this run judged. A newer push gets its own run.
           head_now="$(gh pr view "$PR_URL" --json headRefOid --jq .headRefOid)"
