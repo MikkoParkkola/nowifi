@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- Go 1.26.12 and `golang.org/x/net` 0.64.0, which fix GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052. nowifi's own code reaches the affected
+  `net/http` and `idna` functions.
+
 ## [0.16.3] - 2026-10-09
 
 ### Security

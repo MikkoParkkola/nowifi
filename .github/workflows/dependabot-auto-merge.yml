@@ -56,6 +56,7 @@ jobs:
       pull-requests: write
       checks: read
       statuses: read
+      actions: write # starts CI on main after the merge
     steps:
       - name: Merge patch + minor after required checks, hold everything else
         run: |
@@ -106,8 +107,11 @@ jobs:
           fi
           # --match-head-commit closes the last gap: GitHub refuses if the head moved since.
           gh pr merge --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+          # This token's merge starts no push run, but it may start one by name.
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          UPDATE_TYPE: ${{ needs.metadata.outputs.update-type }}
+          # Empty, which holds the PR, unless the metadata job succeeded.
+          UPDATE_TYPE: ${{ needs.metadata.result == 'success' && needs.metadata.outputs.update-type || '' }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
