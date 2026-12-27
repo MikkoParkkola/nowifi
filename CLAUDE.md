@@ -2,7 +2,7 @@
 
 > **This file is the source of truth for agents working on nowifi.** `AGENTS.md` in this repo is the public install-facing guide for end-user agents (same pattern as `trvl`). They are intentionally diverged; do not symlink.
 
-**Status**: v0.16.3 · Go 1.26.11 · AGPL-3.0 · single binary · public · active
+**Status**: v0.16.4 · Go 1.26.11 · AGPL-3.0 · single binary · public · active
 
 ## Product Vision
 
@@ -14,7 +14,7 @@ Scope boundary: nowifi is **not an MCP server**. It is a standalone CLI tool. `A
 
 ## Current Status
 
-- **v0.16.3** with CF Quick Tunnel + UDP-over-QUIC server modes, `nowifi forensics`/`report`, and the self-improving loop
+- **v0.16.4** with CF Quick Tunnel + UDP-over-QUIC server modes, `nowifi forensics`/`report`, and the self-improving loop
 - **43 techniques** total: 35 captive-portal bypass + 8 WPA cracking
 - **Build**: Go 1.26.11 · Bubbletea TUI · Cobra CLI · quic-go · systray
 - **Distribution**: Homebrew tap · direct binaries on darwin-arm64 / darwin-amd64 / linux-amd64 / linux-arm64

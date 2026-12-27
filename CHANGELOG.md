@@ -6,11 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.4] - 2026-12-27
+
 ### Security
 
 - Go 1.26.12 and `golang.org/x/net` 0.64.0, which fix GO-2026-7049,
   GO-2026-7051 and GO-2026-7052. nowifi's own code reaches the affected
   `net/http` and `idna` functions.
+
+[0.16.4]: https://github.com/MikkoParkkola/nowifi/releases/tag/v0.16.4
 
 ## [0.16.3] - 2026-10-09
 
