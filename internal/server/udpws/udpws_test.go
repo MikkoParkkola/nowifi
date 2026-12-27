@@ -121,9 +121,9 @@ func TestLoopback_SingleDatagram(t *testing.T) {
 	}
 }
 
-// TestLoopback_1000Datagrams sends 1000 small datagrams and expects at least
-// 990 (99%) to echo back within the round-trip budget.  This tolerance covers
-// normal UDP + loopback jitter while still catching regressions.
+// TestLoopback_1000Datagrams sends 1000 datagrams and wants every one back,
+// unchanged. Only a few are under way at a time: UDP drops what overflows a
+// socket buffer, and a burst would measure the machine instead of the relay.
 func TestLoopback_1000Datagrams(t *testing.T) {
 	echoAddr, echoStop := startEchoUDP(t)
 	defer echoStop()
@@ -131,98 +131,35 @@ func TestLoopback_1000Datagrams(t *testing.T) {
 	clientAddr, stop := startServerClient(t, echoAddr)
 	defer stop()
 
-	time.Sleep(80 * time.Millisecond)
-
-	udpAddr, err := net.ResolveUDPAddr("udp", clientAddr)
+	conn, err := net.Dial("udp", clientAddr)
 	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-
-	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatalf("listen: %v", err)
+		t.Fatalf("dial: %v", err)
 	}
 	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 
-	const total = 1000
-	sent := 0
-	recv := 0
-
-	for i := range total {
-		payload := []byte(fmt.Sprintf("pkt-%04d", i))
-		_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
-		if _, err := conn.WriteToUDP(payload, udpAddr); err == nil {
-			sent++
-		}
-	}
-
-	deadline := time.Now().Add(5 * time.Second)
+	const total, underWay = 1000, 20
 	buf := make([]byte, 256)
-	_ = conn.SetReadDeadline(deadline)
-	for time.Now().Before(deadline) {
-		n, _, err := conn.ReadFromUDP(buf)
-		if err != nil {
-			break
+	for first := 0; first < total; first += underWay {
+		waiting := map[string]bool{}
+		for i := first; i < first+underWay; i++ {
+			payload := fmt.Sprintf("pkt-%04d", i)
+			waiting[payload] = true
+			if _, err := conn.Write([]byte(payload)); err != nil {
+				t.Fatalf("write %s: %v", payload, err)
+			}
 		}
-		if n > 0 {
-			recv++
+		for len(waiting) > 0 {
+			n, err := conn.Read(buf)
+			if err != nil {
+				t.Fatalf("%d of %d datagrams from %d on did not come back: %v", len(waiting), underWay, first, err)
+			}
+			if got := string(buf[:n]); !waiting[got] {
+				t.Fatalf("got %q, which was not sent or came back twice", got)
+			} else {
+				delete(waiting, got)
+			}
 		}
-		if recv >= sent {
-			break
-		}
-	}
-
-	pct := float64(recv) / float64(sent) * 100
-	t.Logf("sent=%d recv=%d (%.1f%%)", sent, recv, pct)
-	if pct < 90 {
-		t.Errorf("packet delivery rate %.1f%% < 90%%", pct)
-	}
-}
-
-// TestPacketLoss_10Percent simulates a scenario where we accept up to 10%
-// loss and still pass.  We verify the stack handles real loopback where loss
-// should be ~0%, so actual loss should be well within tolerance.
-func TestPacketLoss_10Percent(t *testing.T) {
-	echoAddr, echoStop := startEchoUDP(t)
-	defer echoStop()
-
-	clientAddr, stop := startServerClient(t, echoAddr)
-	defer stop()
-
-	time.Sleep(60 * time.Millisecond)
-
-	udpAddr, _ := net.ResolveUDPAddr("udp", clientAddr)
-	conn, _ := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	defer conn.Close()
-
-	const total = 200
-	for i := range total {
-		payload := []byte(fmt.Sprintf("loss-test-%d", i))
-		_ = conn.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
-		_, _ = conn.WriteToUDP(payload, udpAddr)
-	}
-
-	recv := 0
-	deadline := time.Now().Add(4 * time.Second)
-	buf := make([]byte, 256)
-	_ = conn.SetReadDeadline(deadline)
-	for time.Now().Before(deadline) {
-		n, _, err := conn.ReadFromUDP(buf)
-		if err != nil {
-			break
-		}
-		if n > 0 {
-			recv++
-		}
-		if recv >= total {
-			break
-		}
-	}
-
-	loss := 1.0 - float64(recv)/float64(total)
-	t.Logf("recv=%d/%d loss=%.1f%%", recv, total, loss*100)
-	if loss > 0.10 {
-		t.Errorf("packet loss %.1f%% > 10%%", loss*100)
 	}
 }
 
