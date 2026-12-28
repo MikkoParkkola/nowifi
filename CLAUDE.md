@@ -2,20 +2,20 @@
 
 > **This file is the source of truth for agents working on nowifi.** `AGENTS.md` in this repo is the public install-facing guide for end-user agents (same pattern as `trvl`). They are intentionally diverged; do not symlink.
 
-**Status**: v0.16.4 · Go 1.26.12 · AGPL-3.0 · single binary · public · active
+**Status**: v0.17.0 · Go 1.26.12 · AGPL-3.0 · CLI + native macOS app/helper · public · active
 
 ## Product Vision
 
-nowifi is a **captive-portal bypass + WiFi-recovery CLI**. One command, 43 techniques, browser works immediately. It detects captive portals (hotels / airports / cafes), probes for weaknesses, and runs bypass techniques automatically — most-powerful-first, stopping on the first that works. `Ctrl+C` restores everything.
+nowifi is a **captive-portal bypass + WiFi-recovery CLI**. One probe, 47 techniques, informed approval before active attempts. It detects captive portals (hotels / airports / cafes), selects feasible methods, and stops on verified success. `Ctrl+C` restores local changes.
 
-Secondary surface: `nowifi crack` runs an ordered 8-technique WPA/WPA2 pipeline (PMKID → WPS Pixie-Dust → handshake capture → dictionary/smart cracking → WPS PIN → online brute force), stopping as soon as a password is recovered.
+Secondary surface: `nowifi crack` defaults to passive capture and offline auditing. WPS, online guessing, active beacons, and deauthentication require `--allow-active`.
 
 Scope boundary: nowifi is **not an MCP server**. It is a standalone CLI tool. `AGENTS.md` explicitly documents this. Keep the MCP-free shape.
 
 ## Current Status
 
-- **v0.16.4** with CF Quick Tunnel + UDP-over-QUIC server modes, `nowifi forensics`/`report`, and the self-improving loop
-- **43 techniques** total: 35 captive-portal bypass + 8 WPA cracking
+- **v0.17.0** with offline preparation, informed consumer workflows, native macOS GUI/helper, reliable session restoration, and private forensics
+- **47 techniques** total: 39 captive-portal bypass + 8 WPA cracking
 - **Build**: Go 1.26.12 · Bubbletea TUI · Cobra CLI · quic-go · systray
 - **Distribution**: Homebrew tap · direct binaries on darwin-arm64 / darwin-amd64 / linux-amd64 / linux-arm64
 - **CI**: Linux tests plus a network-namespace session test (`make test-netns`) and macOS tests (`make test-macos`); releases cross-compile from ubuntu-latest

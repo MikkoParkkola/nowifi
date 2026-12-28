@@ -4,41 +4,45 @@
 package cli
 
 import (
+	"bufio"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/MikkoParkkola/nowifi/internal/config"
 	"github.com/MikkoParkkola/nowifi/internal/crack"
+	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/server"
+	"github.com/MikkoParkkola/nowifi/internal/techniques"
 	"github.com/spf13/cobra"
 )
 
 var (
-	crackTarget   string
-	crackTimeout  int
-	crackWordlist string
-	crackScanOnly bool
-	crackYes      bool
+	crackTarget      string
+	crackTimeout     int
+	crackWordlist    string
+	crackScanOnly    bool
+	crackYes         bool
+	crackAllowActive bool
+	crackNoConnect   bool
+	crackResume      bool
 )
 
 var crackCmd = &cobra.Command{
 	Use:   "crack",
 	Short: "Crack WPA/WPA2 passwords",
-	Long: `Crack WPA/WPA2 passwords with an 8-technique pipeline
-(PMKID, WPS, handshake + hashcat, and smart cracking).
+	Long: `Recover WPA/WPA2 passwords using passive capture and offline cracking.
 
-The implementation runs these in an effectiveness-first order:
-  1. PMKID capture            — client-less, ~60% of APs vulnerable
-  2. WPS Pixie-Dust           — fast (5-30s) on weak WPS implementations
-  3. Handshake + hashcat      — capture a 4-way handshake, then crack offline
-  4. WPS PIN brute force      — 11,000 PIN combinations, slow last resort
-  5. Smart common passwords   — embedded top WiFi passwords
-  6. Smart numeric masks      — ISP/router-style number patterns
-  7. Smart word+number rules  — dictionary words with common numeric suffixes
-  8. Online brute force       — no monitor mode needed, absolute last resort
+By default, nowifi does not scan or attack WPS, perform online password
+attempts, send active beacons, or deauthenticate clients. PMKID and handshake
+capture are passive. Use --allow-active to opt in to those disruptive or
+online techniques. Only audit networks you own or are authorized to test.
 
-Hashcat uses aircrack-ng as the CPU fallback when a GPU path is unavailable.
+Offline SmartCrack, dictionary, rules, and mask attacks remain available.
+A recovered password is used to join the target network unless --no-connect
+is supplied. Passwords are redacted from terminal output and logs.
 
 Only test networks you own or are authorized to assess. A target SSID and
 an explicit confirmation are required. External tools are needed (see
@@ -48,32 +52,84 @@ On macOS, monitor mode requires an external USB WiFi adapter
 (e.g., Alfa AWUS036ACH). The built-in card does not support it.
 
 Examples:
-  sudo nowifi crack --target "MyWiFi"         # Test a specific network
-  sudo nowifi crack --scan-only               # Just scan, don't attack
-  sudo nowifi crack --target "MyWiFi" -w ~/wordlists/rockyou.txt`,
+  sudo nowifi crack -t "MyWiFi"                  # Passive capture + offline cracking
+  sudo nowifi crack -t "MyWiFi" --allow-active   # Explicitly allow active attacks
+  sudo nowifi crack -t "MyWiFi" --no-connect     # Recover without joining
+  sudo nowifi crack --scan-only                  # Just scan, don't crack
+  sudo nowifi crack -w ~/wordlists/rockyou.txt   # Use specific wordlist`,
 	Run: runCrack,
 }
 
 func init() {
-	crackCmd.Flags().StringVar(&crackTarget, "target", "",
-		"Target SSID (required unless --scan-only)")
+	crackCmd.Flags().StringVarP(&crackTarget, "target", "t", "",
+		"Target SSID (empty = scan and ask you to select)")
 	crackCmd.Flags().BoolVarP(&crackYes, "yes", "y", false,
-		"Confirm in advance that you are authorized to test the target")
+		"Confirm in advance that you are authorized to test the target and skip the approval prompt")
 	crackCmd.Flags().IntVar(&crackTimeout, "timeout", 300,
 		"Max time for capture phase (seconds)")
 	crackCmd.Flags().StringVarP(&crackWordlist, "wordlist", "w", "",
 		"Path to wordlist file")
 	crackCmd.Flags().BoolVar(&crackScanOnly, "scan-only", false,
 		"Only scan for targets, don't crack")
+	crackCmd.Flags().BoolVar(&crackAllowActive, "allow-active", false,
+		"Allow WPS, online guessing, active beacons, and deauthentication")
+	crackCmd.Flags().BoolVar(&crackNoConnect, "no-connect", false,
+		"Do not join the network after recovering its password")
+	crackCmd.Flags().BoolVar(&crackResume, "resume", false,
+		"Resume offline auditing from a preserved capture without new radio capture")
+}
+
+func crackOptionsFromFlags() crack.Options {
+	return crack.Options{AllowActive: crackAllowActive, Connect: !crackNoConnect}
 }
 
 func runCrack(cmd *cobra.Command, args []string) {
-	if !crackScanOnly && strings.TrimSpace(crackTarget) == "" {
-		failure("crack needs a named target.", `Run sudo nowifi crack --target "YourNetwork", or --scan-only to list networks.`)
-		return
-	}
-	printBanner("WPA Cracking")
+	runCrackWithOptions(crackOptionsFromFlags(), crackYes)
+}
 
+func isOpenWiFi(security string) bool {
+	switch strings.ToLower(strings.TrimSpace(security)) {
+	case "", "open", "none", "unsecured":
+		return true
+	default:
+		return false
+	}
+}
+
+func selectWiFiTarget(targets []crack.WifiTarget) string {
+	if !stdinIsTerminal() {
+		fmt.Println("Select a network with --target <SSID>; unattended runs never guess a target.")
+		return ""
+	}
+	fmt.Print("Select a Wi-Fi network by number or exact SSID: ")
+	answer, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil {
+		return ""
+	}
+	answer = strings.TrimSpace(answer)
+	return parseWiFiTargetSelection(answer, targets)
+}
+
+func parseWiFiTargetSelection(answer string, targets []crack.WifiTarget) string {
+	if number, err := strconv.Atoi(answer); err == nil && number >= 1 && number <= len(targets) {
+		return targets[number-1].SSID
+	}
+	for _, target := range targets {
+		if strings.EqualFold(target.SSID, answer) {
+			return target.SSID
+		}
+	}
+	fmt.Println("No matching network selected.")
+	return ""
+}
+
+func runCrackWithOptions(opts crack.Options, preapproved bool) {
+	printBanner("WPA Cracking")
+	if crackWordlist == "" {
+		if saved, err := config.Load(); err == nil {
+			crackWordlist = saved.Wordlist
+		}
+	}
 	iface := flagInterface
 
 	// --- Scan phase ---
@@ -85,7 +141,7 @@ func runCrack(cmd *cobra.Command, args []string) {
 	}
 
 	if len(targets) == 0 {
-		fmt.Println("   No WPA networks found.")
+		fmt.Println("   No Wi-Fi networks found.")
 		fmt.Println()
 		return
 	}
@@ -95,16 +151,16 @@ func runCrack(cmd *cobra.Command, args []string) {
 	fmt.Printf("   %-28s  %s  %-6s  %-14s  %s\n",
 		bold("SSID"), bold("Signal"), bold("Ch"), bold("Security"), bold("BSSID"))
 	fmt.Printf("   %s\n", dim(strings.Repeat("-", 80)))
-	for _, t := range targets {
+	for index, t := range targets {
 		ssid := t.SSID
 		if ssid == "" {
 			ssid = dim("<hidden>")
 		}
-		if len(ssid) > 28 {
-			ssid = ssid[:25] + "..."
+		if len(ssid) > 25 {
+			ssid = ssid[:22] + "..."
 		}
-		fmt.Printf("   %-28s  %4ddBm  %-6d  %-14s  %s\n",
-			ssid, t.Signal, t.Channel, t.Security, dim(t.BSSID))
+		fmt.Printf("   %2d) %-25s  %4ddBm  %-6d  %-14s  %s\n",
+			index+1, ssid, t.Signal, t.Channel, t.Security, dim(t.BSSID))
 	}
 	fmt.Printf("\n   %s networks found\n", bold(fmt.Sprintf("%d", len(targets))))
 
@@ -114,21 +170,76 @@ func runCrack(cmd *cobra.Command, args []string) {
 		return
 	}
 
-	found := false
-	for _, t := range targets {
-		if strings.EqualFold(t.SSID, crackTarget) {
-			found = true
-			break
+	if crackTarget == "" {
+		crackTarget = selectWiFiTarget(targets)
+		if crackTarget == "" {
+			return
 		}
 	}
-	if !found {
-		failure(fmt.Sprintf("target %q was not found.", crackTarget), "Use one of the SSIDs listed above.")
+	if crackResume {
+		opts.ResumeFile = crack.LatestResumeFile(crackTarget)
+		if opts.ResumeFile == "" {
+			fmt.Println("No preserved offline capture is available for the selected network.")
+			return
+		}
+		fmt.Println("Resuming from a preserved capture; no new radio capture will occur.")
+	} else {
+		found := false
+		for _, t := range targets {
+			if strings.EqualFold(t.SSID, crackTarget) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			failure(fmt.Sprintf("target %q was not found.", crackTarget), "Use one of the SSIDs listed above.")
+			return
+		}
+	}
+	for _, target := range targets {
+		if !strings.EqualFold(target.SSID, crackTarget) || !isOpenWiFi(target.Security) {
+			continue
+		}
+		if !preapproved && !techniqueApproval(false)(techniques.BypassTechniqueInfo{
+			Name: "Join open Wi-Fi " + target.SSID, Reason: "Connect to the selected open network",
+			Risk:         "Changes the current Wi-Fi association and network configuration; portal restrictions may still apply",
+			VictimImpact: techniques.VictimImpactNone, DetectionRisk: techniques.DetectionRiskActive,
+		}) {
+			return
+		}
+		if err := platform.JoinWiFi(iface, target.SSID, ""); err != nil {
+			fmt.Printf("Could not join %s: %v\n", target.SSID, err)
+			return
+		}
+		fmt.Printf("Joined open network %s. Continue with `nowifi` to probe portal restrictions.\n", target.SSID)
 		return
 	}
-	fmt.Println()
-	if !crackYes && !confirm(os.Stdout, fmt.Sprintf("   Do you own or have permission to test %q?", crackTarget)) {
-		fmt.Println("   Cancelled. Nothing was attempted.")
-		return
+
+	if !preapproved {
+		risk := "Passive monitor-mode capture and local CPU/GPU auditing"
+		detection := techniques.DetectionRiskPassive
+		impact := techniques.VictimImpactNone
+		name := "Passive WPA password auditing"
+		if opts.ResumeFile != "" {
+			name = "Resume offline WPA password auditing"
+			risk = "Local CPU/GPU auditing using a preserved capture; no new radio capture"
+		}
+		if opts.Connect {
+			risk += "; automatically joins the selected network after recovery"
+		}
+		if opts.AllowActive {
+			name = "Active WPA/WPS password auditing"
+			risk += "; may transmit association/WPS attempts, active beacons, or deauthentication and trigger lockouts"
+			detection = techniques.DetectionRiskDisruptive
+			impact = techniques.VictimImpactDisruptive
+		}
+		if !techniqueApproval(false)(techniques.BypassTechniqueInfo{
+			Name: name, Reason: "Recover access only to the selected network you are authorized to assess",
+			Risk: risk, VictimImpact: impact, DetectionRisk: detection,
+		}) {
+			fmt.Println("Password audit not approved; exiting without capture or connection.")
+			return
+		}
 	}
 	server.LogAuthorization("crack", crackTarget)
 
@@ -141,7 +252,7 @@ func runCrack(cmd *cobra.Command, args []string) {
 	fmt.Printf("   Timeout: %ds\n\n", crackTimeout)
 
 	timeout := time.Duration(crackTimeout) * time.Second
-	results, err := crack.RunCrack(iface, crackTarget, crackWordlist, timeout)
+	results, err := crack.RunCrackWithOptions(iface, crackTarget, crackWordlist, timeout, opts)
 	if err != nil {
 		failure(fmt.Sprintf("crack failed: %v", err), "Run `nowifi tools` to check the external tools.")
 		return
@@ -160,11 +271,7 @@ func runCrack(cmd *cobra.Command, args []string) {
 			resultStr = green("SUCCESS")
 			successCount++
 		}
-		details := r.Details
-		if r.Password != "" {
-			details = fmt.Sprintf("Password: %s", green(r.Password))
-		}
-		fmt.Printf("   %-24s  %-10s  %s\n", string(r.Method), resultStr, details)
+		fmt.Printf("   %-24s  %-10s  %s\n", string(r.Method), resultStr, r.Details)
 	}
 
 	fmt.Println()

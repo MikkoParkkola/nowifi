@@ -15,6 +15,18 @@ import (
 	"github.com/MikkoParkkola/nowifi/internal/report"
 )
 
+func TestDisruptionFlagsShareOneConsent(t *testing.T) {
+	oldOthers, oldDisruption := flagAllowOthers, flagAllowDisruption
+	t.Cleanup(func() { flagAllowOthers, flagAllowDisruption = oldOthers, oldDisruption })
+	for _, test := range []struct{ others, disruption bool }{{true, false}, {false, true}} {
+		flagAllowOthers, flagAllowDisruption = test.others, test.disruption
+		cfg := buildBypassConfig(&detect.PortalInfo{}, false)
+		if !cfg.AllowAffectsOthers || !cfg.AllowDisruption {
+			t.Fatalf("consent was not unified: %+v", test)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // mapPortalInfo
 // ---------------------------------------------------------------------------
@@ -392,10 +404,9 @@ func TestAssessMethods_CaptiveOnly(t *testing.T) {
 
 	count := assessMethods(probes, portal)
 
-	// MAC clone idle(1) + MAC clone any(1) + CNA(1) + JS(1) + Session(1) + Creds(1)
-	// + MAC rotate(1) + DHCP(1) = 8
-	if count != 8 {
-		t.Errorf("assessMethods captive only = %d, want 8", count)
+	// Existing captive-only methods plus automatic completion and additive sharing.
+	if count != 10 {
+		t.Errorf("assessMethods captive only = %d, want 10", count)
 	}
 }
 

@@ -19,6 +19,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var setupWizard bool
+
 var setupCmd = &cobra.Command{
 	Use:   "setup",
 	Short: "Interactive first-time setup wizard",
@@ -26,8 +28,20 @@ var setupCmd = &cobra.Command{
 
 Asks which network interface to use, whether to download optional tools,
 and whether you have a tunnel server. Answers are saved to your
-configuration. Run this once after installing nowifi.`,
-	RunE: runSetup,
+configuration. Run this once after installing nowifi.
+
+Use --wizard for guided endpoint, consent, safety, and offline wordlist setup.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if setupWizard {
+			runGuidedSetup()
+			return nil
+		}
+		return runSetup(cmd, args)
+	},
+}
+
+func init() {
+	setupCmd.Flags().BoolVar(&setupWizard, "wizard", false, "Guide optional endpoints, consent, safety, and offline wordlist setup")
 }
 
 func telemetryIsEnabled() bool { return telemetry.IsEnabled() }

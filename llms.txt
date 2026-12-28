@@ -1,14 +1,14 @@
 # nowifi
 
-> One-command captive portal diagnostics and authorized bypass. 43 techniques.
-> Asks before it acts and restores network state on exit.
+> Offline-prepared captive portal bypass and Wi-Fi password recovery. 47 techniques.
+> Active attempts show side effects and require informed approval.
 
-nowifi is a standalone CLI tool (NOT an MCP server) for authorized captive portal
-assessment, travel WiFi recovery, and WPA/WPA2 security testing. It detects
-captive portals, asks for confirmation, probes for weaknesses, tries up to 35
-portal bypass techniques most-powerful-first, stops on the first success, and maintains the connection
-until Ctrl+C restores state. It also includes an ordered 8-technique WPA/WPA2
-cracking pipeline.
+nowifi is a standalone CLI tool and native macOS application (NOT an MCP server)
+for authorized captive portal assessment, travel Wi-Fi recovery, and WPA/WPA2
+security testing. It detects portals, probes once, selects feasible techniques,
+requests approval before active attempts, stops on verified traffic, and restores
+local changes on exit. Password recovery defaults to passive capture and offline
+auditing.
 
 Best search terms: captive portal bypass CLI, hotel WiFi login tool, airport
 WiFi captive portal, inflight WiFi diagnostics, authorized WiFi security
@@ -16,8 +16,9 @@ assessment, WPA PMKID cracking, WPS Pixie Dust, macOS Linux WiFi CLI.
 
 ## Install
 
-brew trust --tap MikkoParkkola/tap # Homebrew 6.0+
-brew install MikkoParkkola/tap/nowifi
+curl -fsSL https://raw.githubusercontent.com/MikkoParkkola/nowifi/main/install.sh | bash
+nowifi tools install --all            # Explicit online dependency preparation
+nowifi preflight                      # Offline readiness without network requests
 
 ## Usage
 
@@ -31,16 +32,19 @@ sudo nowifi crack --target SSID    # WPA/WPA2 password assessment of a named net
 nowifi scan                        # Scan nearby WiFi networks
 sudo nowifi watch                  # Maintain access (auto-reconnect on session expiry)
 nowifi score                       # Grade nearby networks A-F
-nowifi tools                       # Show optional external tools
-nowifi tools -d                    # Auto-download missing tools
+nowifi tools                       # Show installed/missing external tools
+nowifi crack --resume                # Resume offline auditing from a saved capture
+nowifi report --list                 # List local pending forensic reports
+nowifi report preview <id>           # Preview a sanitized local report
+sudo nowifi privilege install        # Install fixed macOS helper with approval
 nowifi server create               # Create tunnel server (CF Worker or VPS)
 nowifi doctor                      # System health check
 nowifi ui                          # Read-only web dashboard
 sudo nowifi reset                  # Emergency network reset
 
-## Techniques (43 total)
+## Techniques (47 total)
 
-Portal bypass (35): IPv6, HTTPS/WS tunnel, CNA spoof, JS-only, HTTP CONNECT,
+Portal bypass (39): IPv6, HTTPS/WS tunnel, CNA spoof, JS-only, HTTP CONNECT,
 MAC clone, DNS tunnel, ICMP tunnel, VPN:53, whitelist domain, cookie replay,
 default creds, MAC rotate, DHCP rotate, QUIC tunnel, CF Workers proxy, NTP
 tunnel, DoH/DoQ tunnel, HTTP/3 ALPN, TLS ECH, MASQUE, WebTransport, HTTP/2
@@ -52,8 +56,11 @@ passwords, numeric mask, word+number rules, online brute force.
 
 ## Notes
 
-- Requires sudo for bypass/crack (network changes need root)
-- Ctrl+C restores the network changes nowifi made
+- The macOS GUI uses a fixed launchd helper after administrator approval; Linux privileged operations require sudo.
+- Installation prepares supported tools while online; captive runtime performs no downloads.
+- Local outcome history stores pseudonymous network keys, not raw SSIDs or passwords.
+- Forensic preview/export is sanitized and local; submission requires connectivity and approval.
+- Ctrl+C restores local network changes.
 - NOT an MCP server -- standalone CLI only
 - For authorized security assessments only. Do not use on networks where you do not have permission.
 

@@ -98,16 +98,17 @@ if run_rung 1.6 && [ -x "$CHISEL_BIN" ] && [ -n "$CHISEL_CF" ]; then
   bad "rung 1.6 no egress over Cloudflare"
 fi
 
-# ---- RUNG 2: nowifi auto (43 techniques, Panasonic profile) -----------------
+# ---- RUNG 2: nowifi auto (47 techniques, explicitly pre-approved) -----------
 # The operator's own tool — auto-orders mac_clone_idle -> dns_tunnel -> doh ->
 # ntp -> quic for Panasonic. Backgrounds bypass, restores on Ctrl+C.
 if run_rung 2 && command -v nowifi >/dev/null 2>&1; then
-  log "RUNG 2: sudo nowifi -y  (auto-bypass, provider auto-detected)"
+  log "RUNG 2: sudo nowifi -y --approve-all --allow-disruption (explicit unattended risk approval)"
   log "   -> running nowifi in detect+bypass mode (give it ~60s)"
   # nowifi v0.15.0 has NO --provider flag; it fingerprints the captive portal
   # itself and auto-orders techniques (Panasonic -> mac_clone_idle, dns, doh,
-  # ntp, quic). -y = non-interactive auto-bypass, --fast = skip stealth delays.
-  ( nowifi -y --fast 2>&1 | sed 's/^/   /' ) &
+  # ntp, quic). -y = auto-select; --approve-all = unattended approval;
+  # --allow-disruption = permit client-affecting methods; --fast = skip delays.
+  ( nowifi -y --approve-all --allow-disruption --fast 2>&1 | sed 's/^/   /' ) &
   NW=$!; for _ in $(seq 1 12); do sleep 5; verify && { ok "RUNG 2 WORKS — nowifi bypass up. IP: $(curl -fsS --max-time 6 $VERIFY_URL 2>/dev/null)"; exit 0; }; done
   bad "rung 2 not yet; leaving nowifi running (pid $NW) — it keeps trying"
 fi

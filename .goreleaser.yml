@@ -3,9 +3,21 @@
 version: 2
 
 builds:
-  - main: ./cmd/nowifi
+  - id: nowifi
+    main: ./cmd/nowifi
     binary: nowifi-{{ .Os }}-{{ .Arch }}
     goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+  - id: nowifi-helper
+    main: ./cmd/nowifi-helper
+    binary: nowifi-helper-{{ .Os }}-{{ .Arch }}
+    goos: [darwin]
     goarch: [amd64, arm64]
     env:
       - CGO_ENABLED=0

@@ -8,7 +8,11 @@ Generated from the command tree and the technique registry. Run `make docs` afte
 
 No WiFi? Now WiFi.
 
-- `--allow-affects-others`: Enable techniques that affect other devices or the network operator
+- `--accept-terms`: Allow automatic acceptance of network terms after a first-run acknowledgement
+- `--allow-affects-others`: Alias for --allow-disruption
+- `--allow-disruption`: Allow methods that may interrupt other clients or trigger active defenses (includes --allow-affects-others)
+- `--approve-all`: Pre-approve all selected active attempts after displaying their side effects
+- `--auto-register`: Allow automatic registration on free portals without verification
 - `--dry-run`: Read-only diagnosis listing feasible techniques (same as nowifi diagnose)
 - `--fast`: Skip stealth delays
 - `--json`: Print the --probe-only or --dry-run report as JSON
@@ -19,7 +23,7 @@ No WiFi? Now WiFi.
 - `-p, --probe-only`: Read-only diagnosis (same as nowifi diagnose)
 - `-q, --quiet`: Print only the outcome
 - `-t, --tunnel-server`: Chisel tunnel endpoint URL
-- `-y, --auto`: Confirm in advance that you are authorized and skip the prompt
+- `-y, --auto`: Automatically select feasible bypasses after probing (default; use --auto=false to choose interactively)
 
 ### `nowifi config`
 
@@ -51,11 +55,14 @@ Unset one config value
 
 Crack WPA/WPA2 passwords
 
+- `--allow-active`: Allow WPS, online guessing, active beacons, and deauthentication
+- `--no-connect`: Do not join the network after recovering its password
+- `--resume`: Resume offline auditing from a preserved capture without new radio capture
 - `--scan-only`: Only scan for targets, don't crack
-- `--target`: Target SSID (required unless --scan-only)
 - `--timeout`: Max time for capture phase (seconds)
+- `-t, --target`: Target SSID (empty = scan and ask you to select)
 - `-w, --wordlist`: Path to wordlist file
-- `-y, --yes`: Confirm in advance that you are authorized to test the target
+- `-y, --yes`: Confirm in advance that you are authorized to test the target and skip the approval prompt
 
 ### `nowifi diagnose`
 
@@ -113,6 +120,52 @@ Launch the macOS menubar app with the web dashboard (native macOS source builds 
 
 - `--port`: Dashboard listen port
 
+### `nowifi preflight`
+
+Check offline readiness without contacting the network
+
+- `--json`: Emit the local readiness report as JSON
+
+### `nowifi privilege`
+
+Manage the narrowly scoped macOS privileged helper
+
+### `nowifi privilege install`
+
+Install the root-owned launchd helper
+
+- `--yes`: Proceed after displaying all side effects
+
+### `nowifi privilege status`
+
+Show privileged helper installation status
+
+### `nowifi privilege uninstall`
+
+Remove the launchd helper and restore saved proxy settings
+
+- `--yes`: Proceed after displaying all side effects
+
+### `nowifi privilege`
+
+Manage the narrowly scoped macOS privileged helper
+
+### `nowifi privilege install`
+
+Install the root-owned launchd helper
+
+- `--yes`: Proceed after displaying all side effects
+
+### `nowifi privilege status`
+
+Show privileged helper installation status
+
+### `nowifi privilege uninstall`
+
+Remove the launchd helper and restore saved proxy settings
+
+- `--yes`: Proceed after displaying all side effects
+
 ### `nowifi recon`
 
 Passively fingerprint the current network (for contributing provider profiles)
@@ -127,6 +180,20 @@ Review and submit queued unsolved-network forensic reports
 - `--dry-run`: Print the sanitized issue body without submitting
 - `--list`: List pending reports without submitting
 - `-y, --yes`: Submit all pending reports without prompting
+
+### `nowifi report delete <report-id>`
+
+Delete a queued local forensic report after confirmation
+
+- `--yes`: Confirm deletion of this exact report ID
+
+### `nowifi report export <report-id> [destination.json]`
+
+Export a sanitized forensic report to a new local file
+
+### `nowifi report preview <report-id>`
+
+Print a sanitized forensic report without uploading it
 
 ### `nowifi reset`
 
@@ -209,6 +276,8 @@ Rotate the Cloudflare Worker authentication token
 
 Interactive first-time setup wizard
 
+- `--wizard`: Guide optional endpoints, consent, safety, and offline wordlist setup
+
 ### `nowifi techniques`
 
 List portal techniques and what each one needs
@@ -234,6 +303,22 @@ Show telemetry opt-in state
 List optional external tools and their install status
 
 - `-d, --download`: Auto-download missing tools that support it
+
+### `nowifi tools check`
+
+Check tool availability without installing anything
+
+- `--json`: Write machine-readable JSON
+
+### `nowifi tools install --all`
+
+Install all supported tools while online
+
+- `--all`: Install every supported third-party tool (required)
+- `--dry-run`: Print the installation plan without changing the system
+- `--offline-bundle`: Write prepared downloads and local resources to this tar.gz file
+- `--password-file`: Copy password data from this local file; never downloads a corpus
+- `--yes`: Install without an interactive confirmation
 
 ### `nowifi ui`
 
@@ -273,8 +358,10 @@ Maintain persistent access -- auto-reconnect on session expiry
 | `--ech-config-list` | `ech_config_list` | Base64 ECHConfigList from the server's HTTPS DNS RR |
 | `--tunnel-token` | `tunnel_token` | Credential for your built-in tunnel server |
 | `--tunnel-cert-pin` | `tunnel_cert_pin` | SHA-256 fingerprint of your tunnel server certificate |
+| `--ssh-server` | `ssh_server` | SSH endpoint (ssh://[user@]host[:port]) for dynamic SOCKS forwarding |
+| `--upstream-proxy` | `upstream_proxy` | Upstream HTTP, HTTPS, or SOCKS5 proxy URL |
 
-## Portal techniques (35)
+## Portal techniques (39)
 
 | # | Technique | Notes |
 |---|---|---|
@@ -313,3 +400,7 @@ Maintain persistent access -- auto-reconnect on session expiry
 | 33 | Cloudflare WARP tunnel (zero-config) | - |
 | 34 | Portal self-relay (whitelisted domain) | - |
 | 35 | TURN relay (public WebRTC servers) | - |
+| 36 | Automatic portal completion | - |
+| 37 | Additive roaming session share | - |
+| 38 | SSH dynamic forwarding | needs server |
+| 39 | Upstream proxy chaining | needs server |

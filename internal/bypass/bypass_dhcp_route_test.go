@@ -61,7 +61,8 @@ func TestDHCPRouteBypass_OnlyDefaultRoute(t *testing.T) {
 
 // TestDHCPRouteBypass_Success exercises the full happy path: a non-default
 // route is advertised, AddRoute succeeds, the verify HTTP check returns 204,
-// and the technique reports success. DeleteRoute must NOT be called.
+// and the technique reports success. DeleteRoute runs only through the
+// registered session cleanup, not immediately on success.
 func TestDHCPRouteBypass_Success(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -98,6 +99,15 @@ func TestDHCPRouteBypass_Success(t *testing.T) {
 	}
 	if len(delArgs) != 0 {
 		t.Errorf("must not DeleteRoute on success; got %v", delArgs)
+	}
+	if r.Cleanup == nil {
+		t.Fatal("successful route did not register session cleanup")
+	}
+	if err := r.Cleanup.Close(); err != nil {
+		t.Fatalf("route cleanup failed: %v", err)
+	}
+	if len(delArgs) != 1 || delArgs[0] != "8.8.8.8/32" {
+		t.Fatalf("cleanup deleted %v, want only the installed route", delArgs)
 	}
 }
 

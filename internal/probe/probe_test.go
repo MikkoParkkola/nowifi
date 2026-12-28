@@ -1220,13 +1220,13 @@ func TestSubnetTopology_Struct(t *testing.T) {
 
 func TestProbeResults_Struct(t *testing.T) {
 	pr := &ProbeResults{
-		DNS:  DnsProbeResult{IsOpen: true, Details: "DNS reachable"},
-		ICMP: IcmpProbeResult{IsOpen: false, Details: "blocked"},
-		IPv6: Ipv6ProbeResult{IsOpen: true, Address: "2001:db8::1"},
+		DNS:        DnsProbeResult{IsOpen: true, Details: "DNS reachable"},
+		ICMP:       IcmpProbeResult{IsOpen: false, Details: "blocked"},
+		IPv6:       Ipv6ProbeResult{IsOpen: true, Address: "2001:db8::1"},
 		Cloudflare: HttpsProbeResult{IsOpen: true, URL: "https://1.1.1.1"},
-		QUIC: PortProbeResult{Port: 443, Protocol: "udp", IsOpen: true},
-		NTP:  PortProbeResult{Port: 123, Protocol: "udp", IsOpen: false},
-		DoH:  PortProbeResult{Port: 443, Protocol: "doh", IsOpen: true},
+		QUIC:       PortProbeResult{Port: 443, Protocol: "udp", IsOpen: true},
+		NTP:        PortProbeResult{Port: 123, Protocol: "udp", IsOpen: false},
+		DoH:        PortProbeResult{Port: 443, Protocol: "doh", IsOpen: true},
 		Whitelists: []WhitelistResult{
 			{Domain: "apple.com", IsOpen: true, StatusCode: 200},
 		},
@@ -1463,10 +1463,10 @@ func TestParseDNSResponse_CompressedQuestionName(t *testing.T) {
 
 	// Answer: compressed name pointing to offset 12.
 	resp = append(resp, 0xC0, 0x0C)
-	resp = append(resp, 0x00, 0x01) // TYPE=A
-	resp = append(resp, 0x00, 0x01) // CLASS=IN
+	resp = append(resp, 0x00, 0x01)             // TYPE=A
+	resp = append(resp, 0x00, 0x01)             // CLASS=IN
 	resp = append(resp, 0x00, 0x00, 0x01, 0x2C) // TTL
-	resp = append(resp, 0x00, 0x04) // RDLENGTH=4
+	resp = append(resp, 0x00, 0x04)             // RDLENGTH=4
 	resp = append(resp, 192, 168, 1, 1)
 
 	ip := parseDNSResponse(resp)
@@ -1676,12 +1676,12 @@ func TestParseDNSResponse_CompressedQNAME(t *testing.T) {
 	resp = append(resp, 0x00, 0x01) // QCLASS=IN
 
 	// Answer with compressed name and A record.
-	resp = append(resp, 0xC0, 0x0C) // Name pointer
-	resp = append(resp, 0x00, 0x01) // TYPE=A
-	resp = append(resp, 0x00, 0x01) // CLASS=IN
+	resp = append(resp, 0xC0, 0x0C)             // Name pointer
+	resp = append(resp, 0x00, 0x01)             // TYPE=A
+	resp = append(resp, 0x00, 0x01)             // CLASS=IN
 	resp = append(resp, 0x00, 0x00, 0x01, 0x2C) // TTL
-	resp = append(resp, 0x00, 0x04) // RDLENGTH=4
-	resp = append(resp, 172, 16, 0, 1) // IP
+	resp = append(resp, 0x00, 0x04)             // RDLENGTH=4
+	resp = append(resp, 172, 16, 0, 1)          // IP
 
 	ip := parseDNSResponse(resp)
 	if ip != "172.16.0.1" {
@@ -1708,11 +1708,11 @@ func TestParseDNSResponse_UncompressedAnswerName(t *testing.T) {
 	resp = append(resp, "example"...)
 	resp = append(resp, 3)
 	resp = append(resp, "com"...)
-	resp = append(resp, 0) // root
-	resp = append(resp, 0x00, 0x01) // TYPE=A
-	resp = append(resp, 0x00, 0x01) // CLASS=IN
+	resp = append(resp, 0)                      // root
+	resp = append(resp, 0x00, 0x01)             // TYPE=A
+	resp = append(resp, 0x00, 0x01)             // CLASS=IN
 	resp = append(resp, 0x00, 0x00, 0x00, 0x3C) // TTL
-	resp = append(resp, 0x00, 0x04) // RDLENGTH=4
+	resp = append(resp, 0x00, 0x04)             // RDLENGTH=4
 	resp = append(resp, 10, 20, 30, 40)
 
 	ip := parseDNSResponse(resp)

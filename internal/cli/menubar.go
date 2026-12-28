@@ -20,11 +20,14 @@ var menubarCmd = &cobra.Command{
 	Long: `Launch the macOS system tray (menubar) application.
 
 Shows the connection status in the macOS menu bar with quick actions:
-  - Check Connection
+  - Connect (explicit open-network selection)
+  - Recover (explicit protected-network selection)
+  - Run Audit (per-method approval)
   - Diagnose
   - Probe Only
   - Open Dashboard (web browser)
   - Clear Results
+  - Reset Network
   - Quit
 
 The web dashboard also starts on the configured port.

@@ -9,7 +9,6 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
-	"time"
 
 	"github.com/getlantern/systray"
 )
@@ -21,64 +20,32 @@ func RunTray(dashboardPort int) {
 		systray.SetTitle("NW")
 		systray.SetTooltip("nowifi -- No WiFi? Now WiFi.")
 
-		mStatus := systray.AddMenuItem("Connection not checked", "Current connection status")
-		mStatus.Disable()
+		mConnect := systray.AddMenuItem("Get connected", "Open the recommended next step")
+		mDashboard := systray.AddMenuItem("Open nowifi", fmt.Sprintf("http://127.0.0.1:%d", dashboardPort))
 		systray.AddSeparator()
-		mCheck := systray.AddMenuItem("Check Connection", "Refresh network and portal status")
-		mDiagnose := systray.AddMenuItem("Diagnose", "Read-only network assessment")
-		mProbe := systray.AddMenuItem("Probe Only", "Probe protocols only")
-		systray.AddSeparator()
-		mDashboard := systray.AddMenuItem("Open Dashboard", fmt.Sprintf("http://127.0.0.1:%d", dashboardPort))
-		systray.AddSeparator()
-		mClear := systray.AddMenuItem("Clear Results", "Clear the dashboard results")
+		mReset := systray.AddMenuItem("Reset Network", "Emergency network cleanup")
 		systray.AddSeparator()
 		mQuit := systray.AddMenuItem("Quit", "Exit nowifi menubar")
 
-		refresh := func() {
-			title, line, busy := trayStatus()
-			systray.SetTitle(title)
-			systray.SetTooltip("nowifi: " + line)
-			mStatus.SetTitle(line)
-			for _, item := range []*systray.MenuItem{mCheck, mDiagnose, mProbe, mClear} {
-				if busy {
-					item.Disable()
-				} else {
-					item.Enable()
-				}
-			}
-		}
-		start := func(label, status string, task func()) {
-			if begin(status, task) {
-				AppendLog("Menubar: " + label + " started")
-			} else {
-				AppendLog("Menubar: busy, ignoring " + label)
-			}
-			refresh()
-		}
-
 		go func() {
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
-			refresh()
 			for {
 				select {
-				case <-ticker.C:
-					refresh()
-				case <-mCheck.ClickedCh:
-					start("Check Connection", "checking", runCheckBackground)
-				case <-mDiagnose.ClickedCh:
-					start("Diagnose", "diagnosing", runDiagnoseBackground)
-				case <-mProbe.ClickedCh:
-					start("Probe Only", "probing", runProbeBackground)
+				case <-mConnect.ClickedCh:
+					url := fmt.Sprintf("http://127.0.0.1:%d/#connect", dashboardPort)
+					AppendLog("Menubar: opening network selection")
+					_ = exec.CommandContext(context.Background(), "open", url).Start()
+
 				case <-mDashboard.ClickedCh:
 					url := fmt.Sprintf("http://127.0.0.1:%d", dashboardPort)
 					AppendLog(fmt.Sprintf("Menubar: Opening %s", url))
 					_ = exec.CommandContext(context.Background(), "open", url).Start()
-				case <-mClear.ClickedCh:
-					if !clearResults() {
-						AppendLog("Menubar: busy, cannot clear results")
-					}
-					refresh()
+
+				case <-mReset.ClickedCh:
+					go func() {
+						AppendLog("Menubar: Reset triggered")
+						runResetBackground()
+					}()
+
 				case <-mQuit.ClickedCh:
 					systray.Quit()
 					return
@@ -88,6 +55,7 @@ func RunTray(dashboardPort int) {
 	}
 
 	onExit := func() {
+		cleanupActiveBypass()
 		AppendLog("Menubar: exiting")
 	}
 

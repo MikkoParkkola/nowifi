@@ -17,19 +17,25 @@ import (
 // Config holds the persistent settings for nowifi.
 // All server URLs are remembered after first use — configure once, use forever.
 type Config struct {
-	Interface    string `json:"interface,omitempty"`
-	TunnelServer string `json:"tunnel_server,omitempty"`
-	DNSDomain    string `json:"dns_domain,omitempty"`
-	ICMPServer   string `json:"icmp_server,omitempty"`
-	CFWorkers    string `json:"cf_workers,omitempty"`
-	CFWorkersURL string `json:"cf_workers_url,omitempty"`
-	QUICServer   string `json:"quic_server,omitempty"`
-	NTPServer    string `json:"ntp_server,omitempty"`
-	VPNServer    string `json:"vpn_server,omitempty"`
-	DoQServer    string `json:"doq_server,omitempty"`
-	HTTP3Server  string `json:"http3_server,omitempty"`
-	Stealth      bool   `json:"stealth"`
-	AutoLogin    bool   `json:"auto_login"`
+	Interface       string `json:"interface,omitempty"`
+	TunnelServer    string `json:"tunnel_server,omitempty"`
+	DNSDomain       string `json:"dns_domain,omitempty"`
+	ICMPServer      string `json:"icmp_server,omitempty"`
+	CFWorkers       string `json:"cf_workers,omitempty"`
+	CFWorkersURL    string `json:"cf_workers_url,omitempty"`
+	QUICServer      string `json:"quic_server,omitempty"`
+	NTPServer       string `json:"ntp_server,omitempty"`
+	VPNServer       string `json:"vpn_server,omitempty"`
+	DoQServer       string `json:"doq_server,omitempty"`
+	HTTP3Server     string `json:"http3_server,omitempty"`
+	Stealth         bool   `json:"stealth"`
+	AutoLogin       bool   `json:"auto_login"`
+	AutoAcceptTerms bool   `json:"auto_accept_terms"`
+	AutoRegister    bool   `json:"auto_register"`
+	AllowDisruption bool   `json:"allow_disruption"`
+	SSHServer       string `json:"ssh_server,omitempty"`
+	UpstreamProxy   string `json:"upstream_proxy,omitempty"`
+	Wordlist        string `json:"wordlist,omitempty"`
 
 	// Wave 21-22 server URLs (persisted for zero-config reuse).
 	WSServer        string `json:"ws_server,omitempty"`

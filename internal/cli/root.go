@@ -52,7 +52,9 @@ func buildRootLongDescription() string {
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "Start with: nowifi diagnose   (read-only)")
 	fmt.Fprintln(&b, "Then run:   sudo nowifi")
-	fmt.Fprintf(&b, "Checks the connection, asks before acting, and tries up to %d portal bypass techniques.\n", techniques.BypassTechniqueCount())
+	fmt.Fprintln(&b, "Optional guided setup: nowifi setup --wizard")
+	fmt.Fprintf(&b, "Detects the portal, probes for leaks, and tries up to %d portal bypass techniques.\n", techniques.BypassTechniqueCount())
+	fmt.Fprintln(&b, "Active attempts show side effects and require approval.")
 	fmt.Fprintln(&b, "Ctrl+C stops the run and restores the network changes it made.")
 	fmt.Fprintln(&b)
 	fmt.Fprintf(&b, "%d techniques overall (see `nowifi techniques`):\n", totalTechniqueCount)
@@ -89,6 +91,8 @@ var (
 	flagECHConfigB64    string
 	flagTunnelToken     string
 	flagTunnelCertPin   string
+	flagSSHServer       string
+	flagUpstreamProxy   string
 	flagStealth         bool
 	flagFast            bool
 	flagProbeOnly       bool
@@ -98,6 +102,10 @@ var (
 	flagPlain           bool
 	flagQuiet           bool
 	flagVerbose         bool
+	flagApproveAll      bool
+	flagAcceptTerms     bool
+	flagAutoRegister    bool
+	flagAllowDisruption bool
 )
 
 // serverFlag ties a root flag to its saved config key and validator.
@@ -133,6 +141,8 @@ var serverFlags = []serverFlag{
 	{"ech-config-list", "", "ech_config_list", "Base64 ECHConfigList from the server's HTTPS DNS RR", &flagECHConfigB64, func(c *config.Config) *string { return &c.ECHConfigList }, nil, true},
 	{"tunnel-token", "", "tunnel_token", "Credential for your built-in tunnel server", &flagTunnelToken, func(c *config.Config) *string { return &c.TunnelToken }, validateTunnelToken, true},
 	{"tunnel-cert-pin", "", "tunnel_cert_pin", "SHA-256 fingerprint of your tunnel server certificate", &flagTunnelCertPin, func(c *config.Config) *string { return &c.TunnelCertPin }, tunnel.NormalizePin, true},
+	{"ssh-server", "", "ssh_server", "SSH endpoint (ssh://[user@]host[:port]) for dynamic SOCKS forwarding", &flagSSHServer, func(c *config.Config) *string { return &c.SSHServer }, validateSSHConfigURL, true},
+	{"upstream-proxy", "", "upstream_proxy", "Upstream HTTP, HTTPS, or SOCKS5 proxy URL", &flagUpstreamProxy, func(c *config.Config) *string { return &c.UpstreamProxy }, validateUpstreamProxyConfigURL, true},
 }
 
 // savedFlags records which flags were filled from saved configuration.
@@ -153,8 +163,12 @@ func init() {
 	rootCmd.Flags().BoolVarP(&flagProbeOnly, "probe-only", "p", false, "Read-only diagnosis (same as nowifi diagnose)")
 	rootCmd.Flags().BoolVar(&diagnoseJSON, "json", false, "Print the --probe-only or --dry-run report as JSON")
 	rootCmd.Flags().BoolVar(&flagDryRun, "dry-run", false, "Read-only diagnosis listing feasible techniques (same as nowifi diagnose)")
-	rootCmd.Flags().BoolVarP(&flagAutoBypass, "auto", "y", false, "Confirm in advance that you are authorized and skip the prompt")
-	rootCmd.Flags().BoolVar(&flagAllowOthers, "allow-affects-others", false, "Enable techniques that affect other devices or the network operator")
+	rootCmd.Flags().BoolVarP(&flagAutoBypass, "auto", "y", true, "Automatically select feasible bypasses after probing (default; use --auto=false to choose interactively)")
+	rootCmd.Flags().BoolVar(&flagApproveAll, "approve-all", false, "Pre-approve all selected active attempts after displaying their side effects")
+	rootCmd.Flags().BoolVar(&flagAllowOthers, "allow-affects-others", false, "Alias for --allow-disruption")
+	rootCmd.Flags().BoolVar(&flagAcceptTerms, "accept-terms", false, "Allow automatic acceptance of network terms after a first-run acknowledgement")
+	rootCmd.Flags().BoolVar(&flagAutoRegister, "auto-register", false, "Allow automatic registration on free portals without verification")
+	rootCmd.Flags().BoolVar(&flagAllowDisruption, "allow-disruption", false, "Allow methods that may interrupt other clients or trigger active defenses (includes --allow-affects-others)")
 	rootCmd.PersistentFlags().BoolVar(&flagPlain, "plain", false, "Use plain text output without color or the full-screen view")
 	rootCmd.Flags().BoolVarP(&flagQuiet, "quiet", "q", false, "Print only the outcome")
 	rootCmd.Flags().BoolVarP(&flagVerbose, "verbose", "V", false, "Print detailed progress")
@@ -165,7 +179,7 @@ func init() {
 	}{
 		{"assess", "Assess a network:", []*cobra.Command{diagnoseCmd, scanCmd, scoreCmd, reconCmd, forensicsCmd}},
 		{"connect", "Connect and recover:", []*cobra.Command{watchCmd, resetCmd, crackCmd, historyCmd, reportCmd}},
-		{"setup", "Set up:", []*cobra.Command{setupCmd, doctorCmd, toolsCmd, configCmd, serverCmd, techniquesCmd}},
+		{"setup", "Set up:", []*cobra.Command{setupCmd, preflightCmd, privilegeCmd, doctorCmd, toolsCmd, configCmd, serverCmd, techniquesCmd}},
 		{"other", "Other:", []*cobra.Command{uiCmd, menubarCmd, telemetryCmd, ecosystemCmd}},
 	}
 	for _, g := range groups {
@@ -273,6 +287,15 @@ func loadConfigDefaults(cmd *cobra.Command) {
 	if !cmd.Flags().Changed("allow-affects-others") {
 		flagAllowOthers = cfg.AllowAffectsOthers
 	}
+	if !cmd.Flags().Changed("accept-terms") {
+		flagAcceptTerms = cfg.AutoAcceptTerms
+	}
+	if !cmd.Flags().Changed("auto-register") {
+		flagAutoRegister = cfg.AutoRegister
+	}
+	if !cmd.Flags().Changed("allow-disruption") {
+		flagAllowDisruption = cfg.AllowDisruption
+	}
 }
 
 // saveConfigFromFlags persists any newly-set server flags to config.
@@ -284,6 +307,18 @@ func saveConfigFromFlags(cmd *cobra.Command) {
 		return
 	}
 	changed := false
+	if cmd.Flags().Changed("accept-terms") && cfg.AutoAcceptTerms != flagAcceptTerms {
+		cfg.AutoAcceptTerms = flagAcceptTerms
+		changed = true
+	}
+	if cmd.Flags().Changed("auto-register") && cfg.AutoRegister != flagAutoRegister {
+		cfg.AutoRegister = flagAutoRegister
+		changed = true
+	}
+	if cmd.Flags().Changed("allow-disruption") && cfg.AllowDisruption != flagAllowDisruption {
+		cfg.AllowDisruption = flagAllowDisruption
+		changed = true
+	}
 	for _, f := range serverFlags {
 		val := *f.value
 		if !cmd.Flags().Changed(f.name) || savedFlags[f.name] || val == "" {
@@ -309,7 +344,9 @@ var discoverServers = tunnel.DiscoverServers
 // autoDiscoverServers offers a nowifi tunnel server advertised on the local
 // network. It is used only when the user agrees.
 func autoDiscoverServers(cmd *cobra.Command) {
+	// Only discover if no server flags are set at all.
 	serverFlagNames := []string{
+		"ssh-server", "upstream-proxy",
 		"tunnel-server", "masque-server", "wt-server", "h2-proxy",
 		"sse-server", "grpc-server", "connectip-server", "http3-server",
 		"ws-server", "ech-server",

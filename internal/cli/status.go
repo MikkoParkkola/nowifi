@@ -15,7 +15,6 @@ import (
 	"github.com/MikkoParkkola/nowifi/internal/detect"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/report"
-	"golang.org/x/term"
 )
 
 // Connection states shown to the user.
@@ -96,7 +95,7 @@ func describeWifi(wifi *platform.WifiInfo, err error) string {
 // input is shared so consecutive prompts do not lose buffered input.
 var input = bufio.NewReader(os.Stdin)
 
-var interactiveInput = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+var interactiveInput = stdinIsTerminal
 
 func readLine(w io.Writer, prompt string) (string, bool) {
 	fmt.Fprint(w, prompt)

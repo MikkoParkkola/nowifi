@@ -47,6 +47,11 @@ const (
 	// Wave 23: Zero-config relay techniques (2026-04).
 	PortalRelay ID = "portal_relay" // Tunnel through portal-whitelisted domains
 	TURNRelay   ID = "turn_relay"   // Relay through public TURN/STUN servers
+
+	AutoPortalLogin      ID = "auto_portal_login"
+	AdditiveSessionShare ID = "additive_session_share"
+	SSHDynamicForward    ID = "ssh_dynamic_forward"
+	UpstreamProxy        ID = "upstream_proxy"
 )
 
 // BypassTechniqueSignals captures the probe facts needed for feasibility
@@ -101,7 +106,31 @@ type BypassTechniqueSignals struct {
 	GRPCServerConfigured bool
 	// ConnectIPServerConfigured is true when a CONNECT-IP proxy URL is set.
 	ConnectIPServerConfigured bool
+	SSHServerConfigured       bool
+	UpstreamProxyConfigured   bool
 }
+
+// VictimImpact describes the effect a technique can have on other users.
+type VictimImpact string
+
+const (
+	VictimImpactNone                      VictimImpact = "none"
+	VictimImpactSharedSessionNoDisconnect VictimImpact = "shared_session_no_disconnect"
+	VictimImpactSharedQuota               VictimImpact = "shared_quota"
+	VictimImpactCollisionRisk             VictimImpact = "collision_risk"
+	VictimImpactDisruptive                VictimImpact = "disruptive"
+	VictimImpactUnknown                   VictimImpact = "unknown"
+)
+
+// DetectionRisk describes how conspicuous a technique is to the network operator.
+type DetectionRisk string
+
+const (
+	DetectionRiskPassive    DetectionRisk = "passive"
+	DetectionRiskLow        DetectionRisk = "low"
+	DetectionRiskActive     DetectionRisk = "active"
+	DetectionRiskDisruptive DetectionRisk = "disruptive"
+)
 
 // BypassTechniqueInfo is the canonical user-facing metadata for a bypass
 // technique.
@@ -114,6 +143,8 @@ type BypassTechniqueInfo struct {
 	Confidence     string
 	Reason         string
 	Risk           string
+	VictimImpact   VictimImpact
+	DetectionRisk  DetectionRisk
 }
 
 // BypassTechniqueResultMetadata is the canonical severity/impact/remediation
@@ -146,6 +177,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 1, ID: IPv6Bypass, Name: "IPv6 bypass", HelpName: "IPv6 bypass",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskLow,
 			Confidence: "HIGH", Reason: "IPv6 unfiltered by portal", Risk: "None (read-only)",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.IPv6Open },
@@ -158,6 +190,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 2, ID: ChiselTunnel, Name: "HTTPS/WS tunnel", HelpName: "HTTPS tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH", Reason: "TCP/443 open", Risk: "Needs tunnel server",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.HTTP443Open },
@@ -170,6 +203,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 3, ID: CNASpoof, Name: "CNA User-Agent spoof", HelpName: "CNA UA spoof",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			Confidence: "MEDIUM", Reason: "Always possible to attempt", Risk: "Detected by portal logs",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.PortalDetected },
@@ -182,6 +216,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 4, ID: JSOnlyPortal, Name: "JS-only bypass", HelpName: "JS-only bypass",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			Confidence: "LOW", Reason: "Requires portal analysis", Risk: "Portal-dependent",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.PortalDetected },
@@ -194,6 +229,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 5, ID: HTTPConnect, Name: "HTTP CONNECT abuse", HelpName: "HTTP CONNECT",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			Confidence: "MEDIUM", Reason: "TCP/443 or TCP/8080 open", Risk: "Transparent proxy needed",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool {
@@ -208,6 +244,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 6, ID: MACCloneIdle, Name: "MAC clone (idle)", HelpName: "MAC clone idle",
+			VictimImpact: VictimImpactCollisionRisk, DetectionRisk: DetectionRiskDisruptive,
 			Confidence: "HIGH", Reason: "Always possible", Risk: "MAC change visible",
 		},
 		feasible: func(BypassTechniqueSignals) bool { return true },
@@ -220,6 +257,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 7, ID: MACClone, Name: "MAC clone (any)", HelpName: "MAC clone any",
+			VictimImpact: VictimImpactDisruptive, DetectionRisk: DetectionRiskDisruptive,
 			Confidence: "HIGH", Reason: "Always possible", Risk: "Disconnects victim",
 		},
 		feasible: func(BypassTechniqueSignals) bool { return true },
@@ -232,6 +270,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 8, ID: DNSTunnel, Name: "DNS tunnel", HelpName: "DNS tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH", Reason: "DNS UDP/53 open", Risk: "Needs DNS tunnel server",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.DNSOpen },
@@ -244,6 +283,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 9, ID: ICMPTunnel, Name: "ICMP tunnel", HelpName: "ICMP tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH", Reason: "ICMP open to external", Risk: "Needs ICMP tunnel server",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.ICMPOpen },
@@ -256,6 +296,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 10, ID: VPNPort53, Name: "VPN on port 53", HelpName: "VPN port 53",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "MEDIUM", Reason: "UDP/53 open", Risk: "Needs VPN server on 53",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.DNSOpen },
@@ -268,6 +309,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 11, ID: WhitelistDomain, Name: "Whitelist domain abuse", HelpName: "Whitelist",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "LOW", Reason: "Whitelisted domains found", Risk: "Needs endpoint on whitelisted domain",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.WhitelistReachable },
@@ -279,6 +321,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 12, ID: SessionReplay, Name: "Session cookie replay", HelpName: "Session cookie",
+			VictimImpact: VictimImpactSharedSessionNoDisconnect, DetectionRisk: DetectionRiskActive,
 			Confidence: "LOW", Reason: "Requires traffic capture", Risk: "Needs monitor mode",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.PortalDetected },
@@ -290,6 +333,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 13, ID: PortalCreds, Name: "Portal default credentials", HelpName: "Portal creds",
+			VictimImpact: VictimImpactUnknown, DetectionRisk: DetectionRiskActive,
 			Confidence: "LOW", Reason: "Try common passwords", Risk: "Rate-limited by portal",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.PortalDetected },
@@ -302,6 +346,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 14, ID: MACRotate, Name: "MAC rotate", HelpName: "MAC rotate",
+			VictimImpact: VictimImpactDisruptive, DetectionRisk: DetectionRiskDisruptive,
 			Confidence: "MEDIUM", Reason: "Always possible", Risk: "MAC change visible",
 		},
 		feasible: func(BypassTechniqueSignals) bool { return true },
@@ -318,6 +363,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 15, ID: DHCPRotate, Name: "DHCP rotate", HelpName: "DHCP rotate",
+			VictimImpact: VictimImpactDisruptive, DetectionRisk: DetectionRiskDisruptive,
 			Confidence: "MEDIUM", Reason: "Always possible", Risk: "New IP lease",
 		},
 		feasible: func(BypassTechniqueSignals) bool { return true },
@@ -330,6 +376,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 16, ID: QUICTunnel, Name: "QUIC tunnel", HelpName: "QUIC tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH", Reason: "UDP/443 open", Risk: "Needs Hysteria2 server",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.QUICOpen },
@@ -342,6 +389,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 17, ID: CFWorkers, Name: "Cloudflare Workers proxy", HelpName: "CF Workers",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "MEDIUM", Reason: "HTTPS open to Cloudflare", Risk: "Free CF account required",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.CloudflareOpen },
@@ -354,6 +402,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 18, ID: NTPTunnel, Name: "NTP tunnel", HelpName: "NTP tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH", Reason: "NTP open", Risk: "Needs NTP tunnel server",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.NTPOpen },
@@ -366,6 +415,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 19, ID: DoHTunnel, Name: "DoH tunnel", HelpName: "DoH tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "MEDIUM", Reason: "DoH reachable", Risk: "DNS-over-HTTPS channel",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.DoHOpen },
@@ -379,6 +429,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 20, ID: CAPPORTExtend, Name: "CAPPORT session extend", HelpName: "CAPPORT extend",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskLow,
 			Confidence: "HIGH", Reason: "RFC 8908 API advertises can-extend-session", Risk: "None -- uses legitimate API",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool {
@@ -395,6 +446,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 21, ID: DoQTunnel, Name: "DoQ tunnel", HelpName: "DoQ tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "MEDIUM", Reason: "DNS-over-QUIC reachable", Risk: "Needs DoQ endpoint",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool { return signals.DoQOpen },
@@ -408,6 +460,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 22, ID: HTTP3Tunnel, Name: "HTTP/3 tunnel (QUIC Alt-Svc)", HelpName: "HTTP/3 tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH", Reason: "HTTP/3 UDP/443 reachable", Risk: "Needs HTTP/3-capable endpoint",
 		},
 		feasible: func(signals BypassTechniqueSignals) bool {
@@ -426,6 +479,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 23, ID: DHCPRouteBypass, Name: "DHCP Option 121 route bypass", HelpName: "DHCP route",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskDisruptive,
 			Confidence: "MEDIUM", Reason: "DHCP advertises non-default classless static routes",
 			Risk: "Adds kernel routes -- rolls back on failure",
 		},
@@ -445,6 +499,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 24, ID: ECHFronting, Name: "ECH domain fronting", HelpName: "ECH fronting",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH",
 			Reason: "ECH config + bypass server URL configured",
 			Risk:   "Requires an ECH-capable HTTPS proxy",
@@ -465,6 +520,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 25, ID: WGOverWebSocket, Name: "WireGuard-over-WebSocket", HelpName: "WG/WS tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH",
 			Reason: "TCP/443 open + WebSocket upgrade allowed",
 			Risk:   "Requires a wstunnel-compatible endpoint",
@@ -484,6 +540,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 26, ID: SecondaryIfaceBypass, Name: "Secondary interface bypass", HelpName: "Alt iface",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskLow,
 			Confidence: "HIGH",
 			Reason:     "Device has a non-WiFi interface (cellular, USB Ethernet, Bluetooth PAN)",
 			Risk:       "None — uses an existing interface that already has internet",
@@ -503,6 +560,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 27, ID: MASQUETunnel, Name: "MASQUE tunnel (HTTP/3 Extended CONNECT)", HelpName: "MASQUE tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH",
 			Reason: "UDP/443 open + MASQUE proxy configured",
 			Risk:   "Requires a MASQUE-capable proxy endpoint",
@@ -524,6 +582,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 28, ID: WebTransportTunnel, Name: "WebTransport tunnel", HelpName: "WebTransport",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH",
 			Reason: "UDP/443 open + WebTransport server configured",
 			Risk:   "Requires a WebTransport-capable tunnel endpoint",
@@ -544,6 +603,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 29, ID: H2ConnectTunnel, Name: "HTTP/2 CONNECT tunnel", HelpName: "H2 CONNECT",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH",
 			Reason: "TCP/443 open + HTTP/2 proxy configured",
 			Risk:   "Requires an HTTP/2 CONNECT-capable proxy",
@@ -565,6 +625,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 30, ID: SSETunnel, Name: "SSE streaming tunnel", HelpName: "SSE tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "MEDIUM",
 			Reason: "HTTPS open + SSE relay configured",
 			Risk:   "Asymmetric bandwidth (uplink limited by POST rate)",
@@ -586,6 +647,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 31, ID: GRPCTunnel, Name: "gRPC bidi streaming tunnel", HelpName: "gRPC tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "MEDIUM",
 			Reason: "HTTPS open + gRPC server configured",
 			Risk:   "Requires operator-controlled gRPC server",
@@ -608,6 +670,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 32, ID: ConnectIPTunnel, Name: "CONNECT-IP tunnel (RFC 9484)", HelpName: "CONNECT-IP",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: true, Confidence: "HIGH",
 			Reason: "QUIC open + CONNECT-IP server configured",
 			Risk:   "Requires root for TUN device creation",
@@ -629,6 +692,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 33, ID: WARPTunnel, Name: "Cloudflare WARP tunnel (zero-config)", HelpName: "WARP tunnel",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: false, Confidence: "HIGH",
 			Reason: "HTTPS open (WARP uses engage.cloudflareclient.com:443)",
 			Risk:   "Depends on Cloudflare WARP API availability",
@@ -651,6 +715,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 34, ID: PortalRelay, Name: "Portal self-relay (whitelisted domain)", HelpName: "Portal relay",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: false, Confidence: "MEDIUM",
 			Reason: "Portal whitelists payment/CDN/connectivity-check domains",
 			Risk:   "Depends on portal allowing HTTP/2 CONNECT to whitelisted hosts",
@@ -672,6 +737,7 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 	{
 		info: BypassTechniqueInfo{
 			Number: 35, ID: TURNRelay, Name: "TURN relay (public WebRTC servers)", HelpName: "TURN relay",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
 			RequiresServer: false, Confidence: "MEDIUM",
 			Reason: "TURN servers use TCP/443 (indistinguishable from HTTPS)",
 			Risk:   "Depends on public TURN server availability and portal not blocking them",
@@ -689,6 +755,42 @@ var bypassTechniqueSpecs = []bypassTechniqueSpec{
 				"Inspect TLS sessions for STUN/TURN protocol signatures. " +
 				"Note: blocking TURN also breaks WebRTC video calls (Zoom, Teams, Meet).",
 		},
+	},
+	{
+		info: BypassTechniqueInfo{
+			Number: 36, ID: AutoPortalLogin, Name: "Automatic portal completion", HelpName: "Auto portal completion",
+			VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskLow,
+			Confidence: "HIGH", Reason: "Portal advertises a free completion flow", Risk: "Terms or registration require explicit consent",
+		},
+		feasible: func(signals BypassTechniqueSignals) bool { return signals.PortalDetected },
+		success:  BypassTechniqueResultMetadata{Severity: "high", Impact: "Internet through the portal's legitimate free completion flow", Remediation: "Require explicit terms acceptance, verified registration, payment, or enterprise authentication as appropriate."},
+	},
+	{
+		info: BypassTechniqueInfo{
+			Number: 37, ID: AdditiveSessionShare, Name: "Additive roaming session share", HelpName: "Additive session share",
+			VictimImpact: VictimImpactSharedSessionNoDisconnect, DetectionRisk: DetectionRiskActive,
+			Confidence: "MEDIUM", Reason: "OPNsense roaming can authorize an additional IP", Risk: "Four ARP observations; shared identity, accounting, and quota",
+		},
+		feasible: func(signals BypassTechniqueSignals) bool { return signals.PortalDetected },
+		success:  BypassTechniqueResultMetadata{Severity: "critical", Impact: "Internet through additive session inheritance without cloning the victim IP", Remediation: "Patch OPNsense roaming and validate observed ARP/NDP bindings before extending authorized sessions."},
+	},
+	{
+		info: BypassTechniqueInfo{
+			Number: 38, ID: SSHDynamicForward, Name: "SSH dynamic forwarding", HelpName: "SSH dynamic forwarding",
+			RequiresServer: true, VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
+			Confidence: "HIGH", Reason: "Authenticated SSH endpoint available", Risk: "Creates outbound SSH and a local SOCKS listener",
+		},
+		feasible: func(signals BypassTechniqueSignals) bool { return signals.SSHServerConfigured },
+		success:  BypassTechniqueResultMetadata{Severity: "critical", Impact: "Full internet via authenticated SSH dynamic forwarding", Remediation: "Restrict pre-authentication SSH egress and apply destination policy at the SSH server."},
+	},
+	{
+		info: BypassTechniqueInfo{
+			Number: 39, ID: UpstreamProxy, Name: "Upstream proxy chaining", HelpName: "Upstream proxy",
+			RequiresServer: true, VictimImpact: VictimImpactNone, DetectionRisk: DetectionRiskActive,
+			Confidence: "HIGH", Reason: "Authenticated upstream proxy available", Risk: "Creates outbound proxy connections and a local SOCKS listener",
+		},
+		feasible: func(signals BypassTechniqueSignals) bool { return signals.UpstreamProxyConfigured },
+		success:  BypassTechniqueResultMetadata{Severity: "critical", Impact: "Full internet via an upstream HTTP CONNECT or SOCKS5 proxy", Remediation: "Restrict pre-authentication access to approved proxies and enforce proxy destination policy."},
 	},
 }
 
@@ -714,6 +816,19 @@ func BypassTechniqueInfoByID(id ID) (BypassTechniqueInfo, bool) {
 		}
 	}
 	return BypassTechniqueInfo{}, false
+}
+
+// SafeForAutopilot reports whether a technique avoids harming other users.
+// Unknown impacts and shared quotas require an explicit, informed choice.
+func SafeForAutopilot(info BypassTechniqueInfo, allowDisruption bool) bool {
+	switch info.VictimImpact {
+	case VictimImpactNone, VictimImpactSharedSessionNoDisconnect:
+		return true
+	case VictimImpactCollisionRisk, VictimImpactDisruptive:
+		return allowDisruption
+	default:
+		return false
+	}
 }
 
 // SuccessResultMetadataByID returns the canonical success metadata for one

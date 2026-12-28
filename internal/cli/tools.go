@@ -4,14 +4,61 @@
 package cli
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
+	"runtime"
 	"sort"
+	"strings"
 
 	"github.com/MikkoParkkola/nowifi/internal/toolchain"
 	"github.com/spf13/cobra"
 )
 
 var toolsDownload bool
+
+type toolsInstallOptions struct {
+	all           bool
+	yes           bool
+	dryRun        bool
+	offlineBundle string
+	passwordFile  string
+}
+
+var installOpts toolsInstallOptions
+
+var toolsInstallCmd = &cobra.Command{
+	Use:   "install --all",
+	Short: "Install all supported tools while online",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runToolsInstall(cmd, installOpts, nil)
+	},
+}
+
+var toolsCheckCmd = &cobra.Command{
+	Use:   "check",
+	Short: "Check tool availability without installing anything",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		jsonOutput, err := cmd.Flags().GetBool("json")
+		if err != nil {
+			return err
+		}
+		checks := toolchain.CheckTools()
+		if jsonOutput {
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(checks)
+		}
+		for _, check := range checks {
+			state := "missing"
+			if check.Installed {
+				state = check.Path
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%-18s %s\n", check.Name, state)
+		}
+		return nil
+	},
+}
 
 var toolsCmd = &cobra.Command{
 	Use:   "tools",
@@ -26,6 +73,55 @@ Use -d to download the recommended tunnel tools before you go offline.`,
 func init() {
 	toolsCmd.Flags().BoolVarP(&toolsDownload, "download", "d", false,
 		"Auto-download missing tools that support it")
+	toolsInstallCmd.Flags().BoolVar(&installOpts.all, "all", false, "Install every supported third-party tool (required)")
+	toolsInstallCmd.Flags().BoolVar(&installOpts.yes, "yes", false, "Install without an interactive confirmation")
+	toolsInstallCmd.Flags().BoolVar(&installOpts.dryRun, "dry-run", false, "Print the installation plan without changing the system")
+	toolsInstallCmd.Flags().StringVar(&installOpts.offlineBundle, "offline-bundle", "", "Write prepared downloads and local resources to this tar.gz file")
+	toolsInstallCmd.Flags().StringVar(&installOpts.passwordFile, "password-file", "", "Copy password data from this local file; never downloads a corpus")
+	toolsCheckCmd.Flags().Bool("json", false, "Write machine-readable JSON")
+	toolsCmd.AddCommand(toolsInstallCmd, toolsCheckCmd)
+}
+
+func runToolsInstall(cmd *cobra.Command, opts toolsInstallOptions, executor *toolchain.InstallExecutor) error {
+	if !opts.all {
+		return fmt.Errorf("tools install requires --all so the complete plan is explicit")
+	}
+	plan, err := toolchain.PlanInstall(runtime.GOOS, opts.passwordFile, opts.offlineBundle, nil)
+	if err != nil {
+		return err
+	}
+	return executeToolsInstallPlan(cmd, opts, plan, executor)
+}
+
+func executeToolsInstallPlan(cmd *cobra.Command, opts toolsInstallOptions, plan toolchain.InstallPlan, executor *toolchain.InstallExecutor) error {
+	fmt.Fprint(cmd.OutOrStdout(), plan.Summary())
+	if opts.dryRun {
+		fmt.Fprintln(cmd.OutOrStdout(), "Dry run: no packages, downloads, files, or permissions were changed.")
+		return nil
+	}
+	if !opts.yes {
+		fmt.Fprint(cmd.OutOrStdout(), "Proceed with this online installation? [y/N] ")
+		answer, readErr := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+		if readErr != nil {
+			return fmt.Errorf("read confirmation: %w", readErr)
+		}
+		if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
+			return fmt.Errorf("installation cancelled; nothing was changed")
+		}
+	}
+	if executor == nil {
+		executor = toolchain.NewInstallExecutor()
+	}
+	if err := executor.Execute(cmd.Context(), plan); err != nil {
+		return err
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), "Online installation finished; available tools are discoverable for offline use.")
+	fmt.Fprintln(cmd.OutOrStdout(), "Run 'nowifi tools check --json' for exact installed paths and any manual-install items.")
+	if opts.offlineBundle != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "Offline bundle: %s\n", opts.offlineBundle)
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), toolchain.DriverLimitation)
+	return nil
 }
 
 var toolPurposes = map[string]string{

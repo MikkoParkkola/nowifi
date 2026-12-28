@@ -9,11 +9,11 @@
 //   - Portal login: portals may block IP/MAC after N failed login attempts
 //
 // This module provides adaptive rate limiting that:
-//   1. Starts at a safe rate (configurable per technique)
-//   2. Detects lockout signals (timeout increase, connection refused, explicit lock message)
-//   3. Backs off exponentially when lockout is detected
-//   4. Optionally pauses and retries (WPS lock often clears after 60-300s)
-//   5. Aborts if the AP appears permanently locked
+//  1. Starts at a safe rate (configurable per technique)
+//  2. Detects lockout signals (timeout increase, connection refused, explicit lock message)
+//  3. Backs off exponentially when lockout is detected
+//  4. Optionally pauses and retries (WPS lock often clears after 60-300s)
+//  5. Aborts if the AP appears permanently locked
 package crack
 
 import (
@@ -66,12 +66,12 @@ func (e *LockoutError) Error() string {
 // APs typically lock after 3-10 failed attempts, unlock after 60-300 seconds.
 func WPSRateLimiter() *RateLimiter {
 	return &RateLimiter{
-		BaseDelay:      3 * time.Second,  // WPS exchange takes ~2-3s anyway
+		BaseDelay:      3 * time.Second, // WPS exchange takes ~2-3s anyway
 		MaxDelay:       5 * time.Minute,
 		BackoffFactor:  2.0,
-		MaxConsecFails: 3,                // Most APs lock after 3 failures
+		MaxConsecFails: 3,                 // Most APs lock after 3 failures
 		LockoutPause:   120 * time.Second, // Wait 2 min for WPS unlock
-		MaxLockouts:    5,                // Give up after 5 lockout cycles
+		MaxLockouts:    5,                 // Give up after 5 lockout cycles
 		currentDelay:   3 * time.Second,
 	}
 }
@@ -83,7 +83,7 @@ func OnlineBruteRateLimiter() *RateLimiter {
 		BaseDelay:      100 * time.Millisecond, // ~10 attempts/sec initially
 		MaxDelay:       10 * time.Second,
 		BackoffFactor:  1.5,
-		MaxConsecFails: 10,                // APs are more tolerant
+		MaxConsecFails: 10, // APs are more tolerant
 		LockoutPause:   30 * time.Second,
 		MaxLockouts:    10,
 		currentDelay:   100 * time.Millisecond,
@@ -220,18 +220,18 @@ func (rl *RateLimiter) IsAborted() bool {
 // DetectLockoutSignal checks common lockout indicators in tool output.
 func DetectLockoutSignal(output string) bool {
 	lockoutPatterns := []string{
-		"WARNING: Detected AP rate limiting",   // reaver
-		"WPS transaction failed",               // reaver
-		"Receive timeout occurred",             // reaver
-		"AP has locked its WPS state",          // reaver
-		"WARNING: AP appears to be locked",     // reaver
-		"rate limit",                           // generic
-		"too many attempts",                    // generic portal
-		"temporarily blocked",                  // generic portal
-		"try again later",                      // generic portal
-		"account locked",                       // generic portal
-		"EAPOL timeout",                        // wpa_supplicant
-		"Authentication timed out",             // wpa_supplicant
+		"WARNING: Detected AP rate limiting", // reaver
+		"WPS transaction failed",             // reaver
+		"Receive timeout occurred",           // reaver
+		"AP has locked its WPS state",        // reaver
+		"WARNING: AP appears to be locked",   // reaver
+		"rate limit",                         // generic
+		"too many attempts",                  // generic portal
+		"temporarily blocked",                // generic portal
+		"try again later",                    // generic portal
+		"account locked",                     // generic portal
+		"EAPOL timeout",                      // wpa_supplicant
+		"Authentication timed out",           // wpa_supplicant
 	}
 	lower := strings.ToLower(output)
 	for _, p := range lockoutPatterns {

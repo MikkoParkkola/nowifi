@@ -7,8 +7,8 @@ import "testing"
 
 func TestBypassTechniqueInfosAreOrderedAndUnique(t *testing.T) {
 	infos := BypassTechniqueInfos()
-	if len(infos) != 35 {
-		t.Fatalf("BypassTechniqueInfos() length = %d, want 35", len(infos))
+	if len(infos) != 39 {
+		t.Fatalf("BypassTechniqueInfos() length = %d, want 39", len(infos))
 	}
 
 	seen := make(map[ID]bool, len(infos))
@@ -27,6 +27,49 @@ func TestBypassTechniqueInfosAreOrderedAndUnique(t *testing.T) {
 		if info.Name == "" || info.HelpName == "" {
 			t.Fatalf("infos[%d] missing display names: %+v", i, info)
 		}
+		if info.VictimImpact == "" || info.DetectionRisk == "" {
+			t.Fatalf("infos[%d] missing safety classifications: %+v", i, info)
+		}
+	}
+}
+
+func TestSafeForAutopilot(t *testing.T) {
+	tests := []struct {
+		name            string
+		impact          VictimImpact
+		allowDisruption bool
+		want            bool
+	}{
+		{name: "none", impact: VictimImpactNone, want: true},
+		{name: "shared session", impact: VictimImpactSharedSessionNoDisconnect, want: true},
+		{name: "shared quota", impact: VictimImpactSharedQuota},
+		{name: "collision guarded", impact: VictimImpactCollisionRisk},
+		{name: "collision allowed", impact: VictimImpactCollisionRisk, allowDisruption: true, want: true},
+		{name: "disruptive guarded", impact: VictimImpactDisruptive},
+		{name: "disruptive allowed", impact: VictimImpactDisruptive, allowDisruption: true, want: true},
+		{name: "unknown guarded", impact: VictimImpactUnknown, allowDisruption: true},
+		{name: "unspecified", impact: "", allowDisruption: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info := BypassTechniqueInfo{VictimImpact: tt.impact}
+			if got := SafeForAutopilot(info, tt.allowDisruption); got != tt.want {
+				t.Fatalf("SafeForAutopilot(%q, %t) = %t, want %t", tt.impact, tt.allowDisruption, got, tt.want)
+			}
+		})
+	}
+
+	for _, id := range []ID{MACCloneIdle, MACClone, MACRotate, DHCPRotate} {
+		info, ok := BypassTechniqueInfoByID(id)
+		if !ok {
+			t.Fatalf("missing technique %q", id)
+		}
+		if SafeForAutopilot(info, false) {
+			t.Errorf("technique %q must not be selected without disruption consent", id)
+		}
+		if !SafeForAutopilot(info, true) {
+			t.Errorf("technique %q should be selectable with disruption consent", id)
+		}
 	}
 }
 
@@ -34,11 +77,11 @@ func TestServerRequirementSplitMatchesCurrentTechniqueContract(t *testing.T) {
 	serverless := ServerlessBypassTechniqueInfos()
 	serverRequired := ServerRequiredBypassTechniqueInfos()
 
-	if len(serverless) != 16 {
-		t.Fatalf("len(ServerlessBypassTechniqueInfos()) = %d, want 16", len(serverless))
+	if len(serverless) != 18 {
+		t.Fatalf("len(ServerlessBypassTechniqueInfos()) = %d, want 18", len(serverless))
 	}
-	if len(serverRequired) != 19 {
-		t.Fatalf("len(ServerRequiredBypassTechniqueInfos()) = %d, want 19", len(serverRequired))
+	if len(serverRequired) != 21 {
+		t.Fatalf("len(ServerRequiredBypassTechniqueInfos()) = %d, want 21", len(serverRequired))
 	}
 
 	foundWhitelist := false
@@ -72,14 +115,16 @@ func TestCountFeasibleBypassTechniquesMatchesCurrentRules(t *testing.T) {
 		SSEServerConfigured:       true,
 		GRPCServerConfigured:      true,
 		ConnectIPServerConfigured: true,
+		SSHServerConfigured:       true,
+		UpstreamProxyConfigured:   true,
 	}
-	if got := CountFeasibleBypassTechniques(allOpen); got != 28 {
-		t.Fatalf("CountFeasibleBypassTechniques(allOpen) = %d, want 28", got)
+	if got := CountFeasibleBypassTechniques(allOpen); got != 32 {
+		t.Fatalf("CountFeasibleBypassTechniques(allOpen) = %d, want 32", got)
 	}
 
 	captiveOnly := BypassTechniqueSignals{PortalDetected: true}
-	if got := CountFeasibleBypassTechniques(captiveOnly); got != 8 {
-		t.Fatalf("CountFeasibleBypassTechniques(captiveOnly) = %d, want 8", got)
+	if got := CountFeasibleBypassTechniques(captiveOnly); got != 10 {
+		t.Fatalf("CountFeasibleBypassTechniques(captiveOnly) = %d, want 10", got)
 	}
 
 	allClosed := BypassTechniqueSignals{}

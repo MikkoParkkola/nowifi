@@ -22,23 +22,17 @@ var uiPort int
 var uiCmd = &cobra.Command{
 	Use:   "ui",
 	Short: "Launch the web dashboard",
-	Long: `Launch the embedded web dashboard.
+	Long: `Launch the embedded consumer dashboard.
 
-Starts a real-time dark-themed dashboard. Open http://127.0.0.1:8321
-(default port) in your browser. The dashboard shows:
-
-  - Network overview (SSID, gateway, MAC)
-  - Connection and captive portal status, including the login page
-  - Configured servers
-  - Protocol probe results (live updates)
-  - Bypass method feasibility table
-  - Action buttons (Check Connection, Diagnose, Probe Only, Clear Results)
-  - Live log stream
-
-The dashboard is read-only and does not change network settings.
+Opens the local dashboard at http://127.0.0.1:8321 (default port).
+It provides nearby Wi-Fi selection, confirmed open-network joining,
+passive protected-network recovery, informed approval before active
+bypass attempts, protocol results, offline forensic status, and cleanup.
 It uses the servers saved in your configuration.
 
-The dashboard binds to 127.0.0.1 only (not exposed to the network).`,
+The dashboard binds to 127.0.0.1 only (not exposed to the network) and uses
+a per-session CSRF token for every state-changing action. It downloads no
+frontend assets.`,
 	Run: runUI,
 }
 
@@ -52,7 +46,7 @@ func runUI(cmd *cobra.Command, args []string) {
 		failure(err.Error(), "Run `nowifi config list` to review saved values.")
 		return
 	}
-	if err := ui.Serve(uiPort); err != nil {
+	if err := ui.ServeOnInterface(uiPort, flagInterface); err != nil {
 		failure(fmt.Sprintf("could not start the dashboard: %v", err), "Try another port with `nowifi ui --port 8322`.")
 	}
 }

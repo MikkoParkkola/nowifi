@@ -7,44 +7,34 @@
 // with zero manual steps. All changes are temporary and restored when nowifi
 // exits via the guard package.
 //
-// Techniques ordered most-powerful-first:
-//
-//  1. IPv6 bypass          - portal only filters IPv4
-//  2. HTTPS/WS tunnel      - chisel through Cloudflare to your server
-//  3. CNA User-Agent spoof - portal auto-approves Apple CNA requests
-//  4. JS-only bypass       - portal enforces auth only in JavaScript
-//  5. HTTP CONNECT abuse   - tunnel through portal's transparent proxy
-//  6. MAC clone (idle)     - steal an inactive authenticated device's session
-//  7. MAC clone (any)      - steal any authenticated device's session
-//  8. DNS tunnel           - IP-over-DNS through your server
-//  9. ICMP tunnel          - IP-over-ping through your server
-//  10. VPN on port 53       - WireGuard/OpenVPN on DNS port
-//  11. Whitelist domain     - tunnel via whitelisted CDN domain
-//  12. Session cookie replay- sniff and replay portal auth cookies
-//  13. Portal default creds - try default admin passwords on portal
-//  14. MAC rotate           - fresh random MAC for new session/quota
-//  15. DHCP rotate          - new IP via DHCP release/renew cycle
-//  16. QUIC tunnel          - Hysteria2 over UDP/443 (looks like HTTP/3)
-//  17. CF Workers proxy     - serverless proxy via Cloudflare Workers
-//  18. NTP tunnel           - data over UDP/123 (almost never blocked)
-//  19. DoH tunnel           - DNS-over-HTTPS to bypass DNS interception
+// The catalogue has a stable numeric order for reports. Consumer autopilot
+// filters by measured feasibility, endpoint availability, and victim impact,
+// then ranks legitimate completion and direct access ahead of tunnels.
+// Interactive runs explain side effects before each active attempt.
 package bypass
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"os"
+	"runtime"
+	"sort"
+	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/MikkoParkkola/nowifi/internal/history"
 	"github.com/MikkoParkkola/nowifi/internal/inflight"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
+	"github.com/MikkoParkkola/nowifi/internal/privilege"
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
 	"github.com/MikkoParkkola/nowifi/internal/tunnel"
 )
 
-var setSystemProxyFn = platform.SetSystemProxy
+var setSystemProxyFn = configureSystemProxy
 
 // Method identifies a specific bypass technique.
 type Method = techniques.ID
@@ -98,6 +88,11 @@ const (
 	// Wave 23: Zero-config relay techniques.
 	PortalRelay Method = techniques.PortalRelay
 	TURNRelay   Method = techniques.TURNRelay
+
+	AutoPortalLogin      Method = techniques.AutoPortalLogin
+	AdditiveSessionShare Method = techniques.AdditiveSessionShare
+	SSHDynamicForward    Method = techniques.SSHDynamicForward
+	UpstreamProxy        Method = techniques.UpstreamProxy
 )
 
 // Config holds user-specified settings for the bypass engine.
@@ -111,6 +106,27 @@ type Config struct {
 	CFWorkersURL string
 	VPNServer    string
 	Stealth      bool
+
+	// PortalURL and PortalVendor come from the current detection pass.
+	// Consent and disruption policy are explicit: a background run must never
+	// accept terms, register an identity, or collide with another client.
+	PortalURL       string
+	PortalVendor    string
+	AutoAcceptTerms bool
+	AutoRegister    bool
+	AllowDisruption bool
+	SSHServer       string
+	UpstreamProxy   string
+	// NetworkKey is a SHA-256 network pseudonym used only for local outcome
+	// ranking. Raw SSIDs, BSSIDs, and credentials are never stored in history.
+	NetworkKey string
+
+	// ApprovalRequired makes interactive production runs ask before a selected
+	// active technique has side effects. Nil Config preserves library tests and
+	// programmatic legacy behavior; the CLI always sets this explicitly.
+	Autopilot        bool
+	ApprovalRequired bool
+	Approve          func(techniques.BypassTechniqueInfo) bool
 	// CAPPORTURL is the RFC 8908 captive-portal API endpoint, typically
 	// discovered via DHCP option 114 or router advertisement option 37.
 	// Empty string means CAPPORT API is unavailable for this network.
@@ -181,6 +197,10 @@ type Result struct {
 	// Finding marks an observation that does not carry the user's traffic.
 	Finding bool
 	cleanup func()
+	// Cleanup exposes the technique's session cleanup to callers that track
+	// the active result (for example the dashboard reset action). Closing it
+	// is equivalent to the session undo performed on release.
+	Cleanup io.Closer
 }
 
 type resultOption func(*Result)
@@ -200,6 +220,15 @@ func withRemediation(remediation string) resultOption {
 func withTunnel(handle *tunnel.Handle) resultOption {
 	return func(result *Result) {
 		result.Tunnel = handle
+	}
+}
+
+// withCleanupCloser records a cleanup that is both exposed on Result.Cleanup
+// and executed by the internal session undo.
+func withCleanupCloser(cleanup io.Closer) resultOption {
+	return func(result *Result) {
+		result.Cleanup = cleanup
+		result.cleanup = func() { _ = cleanup.Close() }
 	}
 }
 
@@ -307,10 +336,16 @@ func RunBypasses(probes *ProbeResults, config *Config, plat PlatformOps) []Resul
 			config.OnResult(r)
 		}
 	}
-	runners := orderedTechniqueRunnersFor(config)
+	runners := selectAutopilotRunners(orderedTechniqueRunnersFor(config), config, probes)
 	for i, t := range runners {
 		if ctx.Err() != nil {
 			break
+		}
+		if config.Autopilot && config.ApprovalRequired {
+			if config.Approve == nil || !config.Approve(t.info) {
+				record(Result{Method: t.method, Details: "Skipped: active attempt not approved"})
+				continue
+			}
 		}
 		if AffectsOthers(t.method) && !config.AllowAffectsOthers {
 			record(Result{Method: t.method, Details: "Skipped: affects other devices or the network operator (enable with --allow-affects-others)"})
@@ -320,6 +355,7 @@ func RunBypasses(probes *ProbeResults, config *Config, plat PlatformOps) []Resul
 			config.OnStart(t.runName, i+1, len(runners))
 		}
 		logStatus("Trying: %s...", t.runName)
+		started := time.Now()
 		r, interrupted := runCancellable(ctx, t, probes, config, guarded)
 		if interrupted {
 			r.undo()
@@ -327,6 +363,11 @@ func RunBypasses(probes *ProbeResults, config *Config, plat PlatformOps) []Resul
 		}
 
 		r = acceptResult(config, r)
+		stage := "execution"
+		if r.Success {
+			stage = "verified"
+		}
+		_ = history.Record(config.NetworkKey, string(t.info.ID), stage, r.Success, time.Since(started))
 		if ctx.Err() != nil {
 			stopTunnel(r)
 			r.undo()
@@ -353,6 +394,7 @@ func RunBypasses(probes *ProbeResults, config *Config, plat PlatformOps) []Resul
 
 type techniqueRunner struct {
 	method  Method
+	info    techniques.BypassTechniqueInfo
 	runName string
 	run     func(*ProbeResults, *Config, PlatformOps) Result
 }
@@ -418,7 +460,7 @@ var techniqueRunnerByMethod = map[Method]techniqueRunner{
 	},
 	SessionReplay: {
 		run: func(_ *ProbeResults, config *Config, plat PlatformOps) Result {
-			return trySessionReplay(config.Interface, plat)
+			return trySessionCookieReplay(config, plat)
 		},
 	},
 	PortalCreds: {
@@ -537,6 +579,26 @@ var techniqueRunnerByMethod = map[Method]techniqueRunner{
 			return tryTURNRelay(nil, nil)
 		},
 	},
+	AutoPortalLogin: {
+		run: func(_ *ProbeResults, config *Config, _ PlatformOps) Result {
+			return tryAutoPortalLogin(config)
+		},
+	},
+	AdditiveSessionShare: {
+		run: func(_ *ProbeResults, config *Config, plat PlatformOps) Result {
+			return tryAdditiveSessionShare(config, plat)
+		},
+	},
+	SSHDynamicForward: {
+		run: func(probes *ProbeResults, config *Config, _ PlatformOps) Result {
+			return trySSHDynamicForward(config, probes)
+		},
+	},
+	UpstreamProxy: {
+		run: func(probes *ProbeResults, config *Config, _ PlatformOps) Result {
+			return tryUpstreamProxy(config, probes)
+		},
+	},
 }
 
 func orderedTechniqueRunners() []techniqueRunner {
@@ -568,10 +630,12 @@ func orderedTechniqueRunnersFor(config *Config) []techniqueRunner {
 			runner.runName = info.Name
 		}
 		runner.method = Method(info.ID)
+		runner.info = info
 		runnerByID[info.ID] = runner
 	}
 
-	// No provider-specific override: canonical order.
+	// No provider-specific override: canonical order, narrowed to feasible
+	// candidates and ranked for the consumer autopilot when requested.
 	if config == nil || config.InflightProvider == "" {
 		runners := make([]techniqueRunner, 0, len(infos))
 		for _, info := range infos {
@@ -626,10 +690,166 @@ func orderedTechniqueRunnersFor(config *Config) []techniqueRunner {
 	return runners
 }
 
+func hasOpenTCPPort(probes *ProbeResults, port int) bool {
+	if probes == nil {
+		return false
+	}
+	for _, candidate := range probes.OpenPorts {
+		if candidate.Port == port && candidate.IsOpen {
+			return true
+		}
+	}
+	return false
+}
+
+// autopilotCandidate removes techniques that cannot do useful work with the
+// current portal, measured reachability, and configured endpoints. This keeps
+// probing one-click while avoiding a long series of pointless active attempts.
+func autopilotCandidate(info techniques.BypassTechniqueInfo, config *Config, probes *ProbeResults) bool {
+	if config == nil || !techniques.SafeForAutopilot(info, config.AllowDisruption) {
+		return false
+	}
+	switch info.ID {
+	case techniques.IPv6Bypass:
+		return probes.IPv6.IsOpen
+	case techniques.CNASpoof, techniques.JSOnlyPortal, techniques.PortalCreds:
+		return config.PortalURL != ""
+	case techniques.DHCPRouteBypass:
+		return len(config.DHCPClasslessRoutes) > 0
+	case techniques.HTTPConnect, techniques.SecondaryIfaceBypass:
+		return false // detection-only finding, not an activated consumer bypass
+	case techniques.AutoPortalLogin:
+		return config.PortalURL != ""
+	case techniques.AdditiveSessionShare:
+		return strings.Contains(strings.ToLower(config.PortalVendor), "opnsense")
+	case techniques.SSHDynamicForward:
+		return config.SSHServer != ""
+	case techniques.UpstreamProxy:
+		return config.UpstreamProxy != ""
+	case techniques.ChiselTunnel:
+		return config.TunnelServer != ""
+	case techniques.DNSTunnel:
+		return config.DNSDomain != "" && probes.DNS.IsOpen
+	case techniques.ICMPTunnel:
+		return config.ICMPServer != "" && probes.ICMP.IsOpen
+	case techniques.QUICTunnel:
+		return config.QUICServer != "" && probes.QUIC.IsOpen
+	case techniques.NTPTunnel:
+		return config.NTPServer != "" && probes.NTP.IsOpen
+	case techniques.VPNPort53:
+		return config.VPNServer != ""
+	case techniques.DoHTunnel:
+		return probes.DoH.IsOpen
+	case techniques.DoQTunnel, techniques.HTTP3Tunnel:
+		return probes.QUIC.IsOpen
+	case techniques.CAPPORTExtend:
+		return config.CAPPORTURL != ""
+	case techniques.ECHFronting:
+		return config.ECHServerURL != "" && config.ECHConfigListBase64 != ""
+	case techniques.WGOverWebSocket:
+		return config.WSServerURL != ""
+	case techniques.MASQUETunnel:
+		return config.MASQUEServerURL != ""
+	case techniques.WebTransportTunnel:
+		return config.WTServerURL != ""
+	case techniques.H2ConnectTunnel:
+		return config.H2ProxyURL != ""
+	case techniques.SSETunnel:
+		return config.SSEServerURL != ""
+	case techniques.GRPCTunnel:
+		return config.GRPCServerURL != ""
+	case techniques.ConnectIPTunnel:
+		return config.ConnectIPServerURL != ""
+	case techniques.WhitelistDomain, techniques.PortalRelay:
+		for _, domain := range probes.Whitelists {
+			if domain.IsOpen {
+				return true
+			}
+		}
+		return false
+	case techniques.SessionReplay:
+		return config.PortalURL != ""
+	case techniques.CFWorkers:
+		return probes.Cloudflare.IsOpen
+	case techniques.WARPTunnel, techniques.TURNRelay:
+		return hasOpenTCPPort(probes, 443)
+	}
+	return true
+}
+
+func baseAutopilotPriority(id techniques.ID, config *Config) int {
+	if config != nil && config.InflightProvider != "" && id != techniques.AutoPortalLogin {
+		if profile := inflight.GetProfile(inflight.Provider(config.InflightProvider)); profile != nil {
+			for index, recommended := range profile.RecommendedOrder {
+				if techniques.ID(recommended) == id {
+					return 10 + index
+				}
+			}
+		}
+	}
+	switch id {
+	case techniques.AutoPortalLogin:
+		return 0
+	case techniques.IPv6Bypass, techniques.JSOnlyPortal, techniques.CNASpoof, techniques.DHCPRouteBypass:
+		return 10
+	case techniques.AdditiveSessionShare:
+		return 20
+	case techniques.SSHDynamicForward, techniques.UpstreamProxy, techniques.ChiselTunnel,
+		techniques.WGOverWebSocket, techniques.H2ConnectTunnel, techniques.MASQUETunnel,
+		techniques.WebTransportTunnel, techniques.SSETunnel, techniques.GRPCTunnel, techniques.ConnectIPTunnel:
+		return 30
+	case techniques.WARPTunnel, techniques.CFWorkers, techniques.PortalRelay, techniques.TURNRelay:
+		return 40
+	case techniques.DNSTunnel, techniques.ICMPTunnel, techniques.QUICTunnel, techniques.NTPTunnel, techniques.DoHTunnel, techniques.DoQTunnel:
+		return 50
+	default:
+		return 60
+	}
+}
+
+func autopilotPriority(id techniques.ID, config *Config) int {
+	priority := baseAutopilotPriority(id, config)
+	if config != nil {
+		priority -= history.Score(config.NetworkKey, string(id))
+	}
+	return priority
+}
+
+func selectAutopilotRunners(runners []techniqueRunner, config *Config, probes *ProbeResults) []techniqueRunner {
+	if config == nil || !config.Autopilot {
+		return runners
+	}
+	selected := make([]techniqueRunner, 0, len(runners))
+	for _, runner := range runners {
+		if autopilotCandidate(runner.info, config, probes) {
+			selected = append(selected, runner)
+		}
+	}
+	sort.SliceStable(selected, func(i, j int) bool {
+		return autopilotPriority(selected[i].info.ID, config) < autopilotPriority(selected[j].info.ID, config)
+	})
+	return selected
+}
+
 // ClearSystemSOCKSProxy removes the system-wide SOCKS proxy.
 // Called by the guard package on cleanup.
 func ClearSystemSOCKSProxy(iface string) {
+	if runtime.GOOS == "darwin" && os.Geteuid() != 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_ = privilege.NewClient().RestoreProxy(ctx, iface)
+		return
+	}
 	_ = platform.ClearSystemProxy(iface)
+}
+
+func configureSystemProxy(iface string, port int) error {
+	if runtime.GOOS == "darwin" && os.Geteuid() != 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		return privilege.NewClient().SetProxy(ctx, iface, port)
+	}
+	return platform.SetSystemProxy(iface, port)
 }
 
 // ---------------------------------------------------------------------------

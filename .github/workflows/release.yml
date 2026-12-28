@@ -123,6 +123,13 @@ jobs:
             -ldflags "-s -w -X main.version=${VERSION}" \
             -o "bin/nowifi-${{ matrix.target }}" \
             ./cmd/nowifi
+          if [[ "${{ matrix.goos }}" == "darwin" ]]; then
+            go build \
+              -trimpath \
+              -ldflags "-s -w -X main.version=${VERSION}" \
+              -o "bin/nowifi-helper-${{ matrix.target }}" \
+              ./cmd/nowifi-helper
+          fi
 
       - name: Generate SBOM
         env:
@@ -142,7 +149,11 @@ jobs:
       - name: Package
         working-directory: bin
         run: |
-          tar czf "nowifi-${{ matrix.target }}.tar.gz" "nowifi-${{ matrix.target }}"
+          PACKAGE_FILES=("nowifi-${{ matrix.target }}")
+          if [[ "${{ matrix.goos }}" == "darwin" ]]; then
+            PACKAGE_FILES+=("nowifi-helper-${{ matrix.target }}")
+          fi
+          COPYFILE_DISABLE=1 tar czf "nowifi-${{ matrix.target }}.tar.gz" "${PACKAGE_FILES[@]}"
           shasum -a 256 "nowifi-${{ matrix.target }}.tar.gz" > "nowifi-${{ matrix.target }}.tar.gz.sha256"
           shasum -a 256 "nowifi-${{ matrix.target }}.sbom.cdx.json" > "nowifi-${{ matrix.target }}.sbom.cdx.json.sha256"
 
@@ -210,5 +221,5 @@ jobs:
           gh release view "${RELEASE_TAG}" >/dev/null 2>&1 || \
             gh release create "${RELEASE_TAG}" \
               --title "${RELEASE_TAG}" \
-              --notes "Release ${RELEASE_TAG}"
+              --notes-file RELEASE_NOTES.md
           gh release upload "${RELEASE_TAG}" dist/* --clobber
