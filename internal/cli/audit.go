@@ -106,7 +106,11 @@ func runAudit(cmd *cobra.Command, args []string) {
 	}
 
 	// Offer queued failure reports once the terminal is free again.
-	defer func() { _ = failreport.MaybeOfferPending(os.Stdin, os.Stdout) }()
+	defer func() {
+		if !flagQuiet {
+			_ = failreport.MaybeOfferPending(os.Stdin, os.Stdout)
+		}
+	}()
 
 	stealth := flagStealth && !flagFast
 	if !flagQuiet {
@@ -168,18 +172,9 @@ func runAudit(cmd *cobra.Command, args []string) {
 	autoDiscoverServers(cmd)
 	_ = configureClientSecurity()
 
-	g, err := guard.New(flagInterface)
-	if err != nil {
-		failure(fmt.Sprintf("could not record the current state of %s: %v", flagInterface, err),
-			"Check the interface name and pass it with --interface.", "Run `nowifi doctor` to check your setup.")
+	g := startGuard(flagInterface, guard.DefaultJournalPath(config.Dir()))
+	if g == nil {
 		return
-	}
-	if err := g.EnableJournal(guard.DefaultJournalPath(config.Dir())); err != nil {
-		if errors.Is(err, guard.ErrPendingJournal) {
-			failure(err.Error(), "Run `sudo nowifi reset`, then try again.")
-			return
-		}
-		fmt.Fprintf(os.Stderr, "  %s could not create the restore journal: %v\n", yellow("WARN"), err)
 	}
 
 	sigCtx, stop := g.NotifyContext(context.Background())
@@ -195,6 +190,25 @@ func runAudit(cmd *cobra.Command, args []string) {
 		s.run(ctx)
 	}
 	s.finish()
+}
+
+// startGuard records the state to restore. It returns nil when a session
+// must not start.
+func startGuard(iface, journal string) *guard.Guard {
+	g, err := guard.New(iface)
+	if err != nil {
+		failure(fmt.Sprintf("could not record the current state of %s: %v", iface, err),
+			"Check the interface name and pass it with --interface.", "Run `nowifi doctor` to check your setup.")
+		return nil
+	}
+	if err := g.EnableJournal(journal); err != nil {
+		if errors.Is(err, guard.ErrPendingJournal) {
+			failure(err.Error(), "Run `sudo nowifi reset`, then try again.")
+			return nil
+		}
+		fmt.Fprintf(os.Stderr, "  %s could not create the restore journal: %v\n", yellow("WARN"), err)
+	}
+	return g
 }
 
 const (
@@ -577,7 +591,11 @@ func printFindings(results []bypass.Result) {
 		if sev == "" {
 			sev = "info"
 		}
-		fmt.Printf("  [%s] %s: %s\n", strings.ToUpper(sev), r.Method, r.Impact)
+		impact := r.Impact
+		if impact == "" {
+			impact = r.Details
+		}
+		fmt.Printf("  [%s] %s: %s\n", strings.ToUpper(sev), r.Method, impact)
 		if r.Remediation != "" {
 			fmt.Printf("    %s %s\n", dim("Fix:"), r.Remediation)
 		}

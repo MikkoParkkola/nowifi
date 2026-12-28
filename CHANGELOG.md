@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`--allow-affects-others`). `crack` requires `--target` and confirmation.
 - Failure reports omit the network name, show the full text before consent,
   and remember a refusal.
+- The web dashboard accepts actions only from its own page.
 
 ### Changed
 
@@ -28,11 +29,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   plain language, and `--dry-run` and `-p` run the same check.
 - Help is grouped, failures exit non-zero with a next step, and `doctor` and
   `tools` separate required and optional checks.
+- Codespace servers are saved to the configuration, and destroying a server
+  removes its saved address.
+- Offline interfaces are reported as offline, and a network name hidden by
+  macOS is no longer stored as the SSID.
+- The dashboard checks the connection on start, uses saved servers, and shows
+  the portal login page. The menubar shows the connection status.
 
 ### Added
 
 - `--plain`, `--quiet`, `--verbose`, `--json`, `nowifi techniques`,
   `nowifi server flags`, `history show`, and `history clear`.
+- `docs/REFERENCE.md`, generated from the command tree and technique registry.
 
 ## [0.16.4] - 2026-12-27
 

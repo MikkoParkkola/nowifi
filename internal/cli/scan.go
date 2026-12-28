@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -22,7 +23,26 @@ WPS-enabled networks may be vulnerable to Pixie-Dust or PIN brute-force.`,
 	Run: runScan,
 }
 
+var scanJSON bool
+
+func init() {
+	scanCmd.Flags().BoolVar(&scanJSON, "json", false, "Print the networks as JSON")
+}
+
 func runScan(cmd *cobra.Command, args []string) {
+	if scanJSON {
+		networks, err := discover.ScanNetworks(flagInterface)
+		if err != nil {
+			failure(fmt.Sprintf("scan failed: %v", err), "Make sure Wi-Fi is on and check --interface.")
+			return
+		}
+		if networks == nil {
+			networks = []discover.ScannedNetwork{}
+		}
+		data, _ := json.MarshalIndent(networks, "", "  ")
+		fmt.Println(string(data))
+		return
+	}
 	printBanner("WiFi Scanner")
 
 	iface := flagInterface
@@ -102,7 +122,7 @@ func runScan(cmd *cobra.Command, args []string) {
 			"Run: sudo nowifi  -- to auto-detect and bypass the portal.")
 	} else if wpsCount > 0 {
 		hint("WPS-enabled networks may be vulnerable to Pixie-Dust attack.",
-			"Run: sudo nowifi crack --wps <BSSID>  -- to test WPS security.")
+			"Run: sudo nowifi crack --target <SSID>  -- to test WPS security.")
 	} else {
 		fmt.Println()
 	}

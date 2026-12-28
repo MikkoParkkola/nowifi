@@ -15,7 +15,7 @@ func (cfQuickProvider) Name() string { return "cloudflare_quick" }
 
 func (cfQuickProvider) Create(ctx context.Context, opts CreateOpts) (*Info, error) {
 	// The provider interface does not foreground the tunnel.  The stop func is
-	// discarded here; callers using the registry path (e.g. setup cascade) are
+	// discarded here; callers using the registry path are
 	// expected to use DestroyServer / SIGKILL on the PID when done.
 	info, _, err := SetupCloudflareQuickTunnelWithOpts(ctx, opts)
 	return info, err

@@ -14,6 +14,7 @@ import (
 
 	"github.com/MikkoParkkola/nowifi/internal/detect"
 	"github.com/MikkoParkkola/nowifi/internal/discover"
+	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/probe"
 )
 
@@ -250,21 +251,29 @@ func ScoreAll(iface string) (*ScanReport, error) {
 
 // ScoreConnected scores the currently connected network with deep analysis.
 func ScoreConnected(iface string) (*NetworkScore, error) {
+	return ScoreConnectedWith(iface, true)
+}
+
+// ScoreConnectedWith is ScoreConnected with control over probe delays.
+func ScoreConnectedWith(iface string, stealth bool) (*NetworkScore, error) {
 	// Get current network info
 	portal := detect.DetectPortal(iface)
-	probes := probe.ProbeAll(iface, true, "")
+	probes := probe.ProbeAll(iface, stealth, "")
 
 	// Start with basic scan score
 	ns := NetworkScore{
-		SSID:      portal.SSID,
+		SSID:      "network on " + iface,
 		Timestamp: time.Now(),
+	}
+	if wifi, err := platform.GetWifiInfo(iface); err == nil && wifi.NetworkName() != "" {
+		ns.SSID = wifi.SSID
 	}
 
 	score := 100
 	findings := []Finding{}
 
 	// Portal-specific findings
-	if portal.IsCaptive {
+	if portal.IsCaptive && !portal.Offline {
 		ns.PortalType = string(portal.Type)
 		score -= 15
 		findings = append(findings, Finding{

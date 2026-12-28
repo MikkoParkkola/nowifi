@@ -35,11 +35,15 @@ var (
 	scoreFormat string
 	scoreOutput string
 	scoreJSON   bool
+	scoreFast   bool
 )
 
 func init() {
 	scoreCmd.Flags().BoolVar(&scoreDeep, "deep", false, "Deep analysis of connected network (probes)")
 	scoreCmd.Flags().StringVarP(&scoreFormat, "format", "f", "terminal", "Output format: terminal, json, markdown")
+	scoreCmd.Flags().StringVarP(&scoreFormat, "report", "r", "terminal", "Alias for --format")
+	_ = scoreCmd.Flags().MarkHidden("report")
+	scoreCmd.Flags().BoolVar(&scoreFast, "fast", false, "Skip probe delays in --deep analysis")
 	scoreCmd.Flags().StringVarP(&scoreOutput, "output", "o", "", "Write report to file")
 	scoreCmd.Flags().BoolVar(&scoreJSON, "json", false, "Print the report as JSON")
 }
@@ -54,6 +58,10 @@ func runScore(cmd *cobra.Command, args []string) {
 	case "terminal", "json", "markdown":
 	default:
 		failure(fmt.Sprintf("unknown format %q.", format), "Use --format terminal, json, or markdown.")
+		return
+	}
+	if scoreOutput != "" && format == "terminal" {
+		failure("--output needs a file format.", "Add --format markdown or --json.")
 		return
 	}
 	var progress io.Writer = os.Stdout
@@ -80,7 +88,7 @@ func runScore(cmd *cobra.Command, args []string) {
 	var connectedScore *score.NetworkScore
 	if scoreDeep {
 		fmt.Fprintln(progress, "Running deep analysis on connected network...")
-		connectedScore, err = score.ScoreConnected(iface)
+		connectedScore, err = score.ScoreConnectedWith(iface, flagStealth && !scoreFast)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s Deep analysis failed: %v\n", yellow("Warning:"), err)
 		}

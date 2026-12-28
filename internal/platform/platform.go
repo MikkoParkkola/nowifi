@@ -24,6 +24,8 @@ type WifiInfo struct {
 	Channel  string
 	Security string
 	RSSI     int // signal strength in dBm
+	// NameHint is a guess at the network name when the OS hides the SSID.
+	NameHint string
 }
 
 // ArpEntry represents a single ARP table row.

@@ -150,6 +150,7 @@ noscript .noscript-msg{background:var(--bg-card);border:1px solid var(--yellow);
     <div class="card">
       <div class="card-title">Network Overview</div>
       <hr class="card-sep">
+      <div class="info-row"><span class="info-label">Interface</span><span class="info-value mono" id="interface">--</span></div>
       <div class="info-row"><span class="info-label">SSID</span><span class="info-value" id="wifi-ssid">--</span></div>
       <div class="info-row"><span class="info-label">BSSID</span><span class="info-value mono" id="wifi-bssid">--</span></div>
       <div class="info-row">
@@ -170,6 +171,8 @@ noscript .noscript-msg{background:var(--bg-card);border:1px solid var(--yellow);
       <div class="info-row"><span class="info-label">Type</span><span class="info-value" id="portal-type" style="color:var(--text-dim)">--</span></div>
       <div class="info-row"><span class="info-label">Vendor</span><span class="info-value" id="portal-vendor" style="color:var(--text-dim)">--</span></div>
       <div class="info-row"><span class="info-label">Auth</span><span class="info-value" id="portal-auth" style="color:var(--text-dim)">--</span></div>
+      <div class="info-row"><span class="info-label">Login</span><span class="info-value" id="portal-url" style="overflow-wrap:anywhere">--</span></div>
+      <div id="portal-summary" style="color:var(--text-dim);font-size:0.85rem;margin-top:8px"></div>
     </div>
   </div>
 
@@ -184,7 +187,7 @@ noscript .noscript-msg{background:var(--bg-card);border:1px solid var(--yellow);
     <div style="color:var(--text-muted);font-size:0.85rem;margin-top:10px">This dashboard is read-only. To change network settings, use <code>sudo nowifi</code> or <code>sudo nowifi reset</code> in a terminal.</div>
   </div>
 
-  <!-- Row 3: Probes + Active Tunnel -->
+  <!-- Row 3: Probes + Configured Servers -->
   <div class="row">
     <div class="card" style="min-width:420px">
       <div class="card-title">Protocol Probes</div>
@@ -205,10 +208,10 @@ noscript .noscript-msg{background:var(--bg-card);border:1px solid var(--yellow);
     </div>
 
     <div class="card tunnel-card">
-      <div class="card-title">Active Tunnel</div>
+      <div class="card-title">Configured Servers</div>
       <hr class="card-sep">
       <div id="tunnel-info">
-        <div class="tunnel-inactive">No active tunnel</div>
+        <div class="tunnel-inactive">No servers configured</div>
       </div>
     </div>
   </div>
@@ -237,25 +240,6 @@ noscript .noscript-msg{background:var(--bg-card);border:1px solid var(--yellow);
     </div>
   </div>
 
-  <!-- Row 5: Bypass Attempts -->
-  <div class="card" id="bypass-card" style="display:none">
-    <div class="card-title">Bypass Attempts</div>
-    <hr class="card-sep">
-    <div style="overflow-x:auto">
-      <table>
-        <thead>
-          <tr>
-            <th>Technique</th>
-            <th style="text-align:center">Result</th>
-            <th style="text-align:center">Severity</th>
-            <th>Impact / Details</th>
-          </tr>
-        </thead>
-        <tbody id="bypasses-body"></tbody>
-      </table>
-    </div>
-  </div>
-
   <!-- Row 6: Live Log -->
   <div class="card">
     <div class="card-title">Live Log</div>
@@ -268,14 +252,14 @@ noscript .noscript-msg{background:var(--bg-card);border:1px solid var(--yellow);
 <script>
 // Status color map
 const STATUS_COLORS = {
-  idle: '#6b7280', probing: '#f59e0b', bypassing: '#8b5cf6',
-  diagnosing: '#3b82f6', active: '#22c55e', error: '#ef4444'
+  idle: '#6b7280', checking: '#f59e0b', probing: '#f59e0b',
+  diagnosing: '#3b82f6', error: '#ef4444'
 };
 
 // Badge rendering
 function badgeHTML(status) {
-  const labels = {pending:'PENDING', running:'PROBING...', open:'OPEN', closed:'CLOSED'};
-  const cls = {pending:'badge-pending', running:'badge-running', open:'badge-open', closed:'badge-closed'};
+  const labels = {pending:'PENDING', running:'PROBING...', open:'OPEN', closed:'CLOSED', skipped:'SKIPPED'};
+  const cls = {skipped:'badge-pending', pending:'badge-pending', running:'badge-running', open:'badge-open', closed:'badge-closed'};
   return '<span class="probe-badge '+(cls[status]||'badge-pending')+'">'+(labels[status]||'?')+'</span>';
 }
 
@@ -303,8 +287,32 @@ function confClass(c) {
   return 'conf-low';
 }
 
-// Keep track of last log count to only append new lines
-let lastLogLen = 0;
+const TOKEN = '__NOWIFI_TOKEN__';
+
+function esc(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function setText(id, v) { document.getElementById(id).textContent = v || '--'; }
+
+let lastLog = '';
+let lastLink = null;
+
+function setPortalLink(el, link) {
+  if (link === lastLink) return;
+  lastLink = link;
+  el.textContent = link || '--';
+  if (/^https?:\/\//i.test(link)) {
+    const a = document.createElement('a');
+    a.href = link;
+    a.textContent = link;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.style.color = '#60a5fa';
+    el.textContent = '';
+    el.appendChild(a);
+  }
+}
 let polling = null;
 
 function updateUI(data) {
@@ -323,44 +331,41 @@ function updateUI(data) {
   document.getElementById('btn-reset').disabled = busy;
 
   // WiFi info
-  if (data.ssid) document.getElementById('wifi-ssid').textContent = data.ssid;
-  if (data.bssid) document.getElementById('wifi-bssid').textContent = data.bssid;
-  if (data.channel) document.getElementById('wifi-channel').textContent = data.channel;
+  setText('interface', data.interface);
+  setText('wifi-ssid', data.ssid);
+  setText('wifi-bssid', data.bssid);
+  setText('wifi-channel', data.channel);
   if (data.rssi && data.rssi !== -99) {
     document.getElementById('signal-display').innerHTML = signalHTML(data.rssi);
+  } else {
+    setText('signal-display', '');
   }
-  if (data.gateway) document.getElementById('gateway').textContent = data.gateway;
-  if (data.current_mac) {
-    const macEl = document.getElementById('current-mac');
-    macEl.textContent = data.current_mac;
-    if (data.original_mac && data.current_mac !== data.original_mac) {
-      macEl.classList.add('spoofed');
-    } else {
-      macEl.classList.remove('spoofed');
-    }
-  }
-  if (data.original_mac) document.getElementById('original-mac').textContent = data.original_mac;
+  setText('gateway', data.gateway);
+  const macEl = document.getElementById('current-mac');
+  macEl.textContent = data.current_mac || '--';
+  macEl.classList.toggle('spoofed', !!(data.original_mac && data.current_mac && data.current_mac !== data.original_mac));
+  setText('original-mac', data.original_mac);
 
   // Portal
+  const det = document.getElementById('portal-detected');
+  const urlEl = document.getElementById('portal-url');
   if (data.portal) {
-    const det = document.getElementById('portal-detected');
-    if (data.portal.is_captive) {
-      det.textContent = 'CAPTIVE PORTAL';
-      det.className = 'info-value portal-captive';
-    } else {
-      det.textContent = 'No portal';
-      det.className = 'info-value portal-open';
-    }
+    const labels = {online:'Online', offline:'Offline', blocked:'Blocked', login_required:'CAPTIVE PORTAL'};
+    det.textContent = labels[data.portal.connection] || (data.portal.is_captive ? 'CAPTIVE PORTAL' : 'No portal');
+    det.className = 'info-value ' + (data.portal.connection === 'online' ? 'portal-open' : 'portal-captive');
     document.getElementById('portal-type').textContent = data.portal.type || '--';
     document.getElementById('portal-vendor').textContent = data.portal.vendor || 'Unknown';
     const auth = data.portal.auth_methods;
     document.getElementById('portal-auth').textContent = (auth && auth.length) ? auth.join(', ') : 'N/A';
+    document.getElementById('portal-summary').textContent = data.portal.summary || '';
+    setPortalLink(urlEl, data.portal.portal_url || '');
   } else {
-    const det = document.getElementById('portal-detected');
     det.className = 'info-value';
     for (const id of ['portal-detected','portal-type','portal-vendor','portal-auth']) {
       document.getElementById(id).textContent = '--';
     }
+    document.getElementById('portal-summary').textContent = '';
+    setPortalLink(urlEl, '');
   }
 
   // Probes
@@ -380,14 +385,14 @@ function updateUI(data) {
     }
   }
 
-  // Active tunnel
+  // Configured servers
   const tunnelDiv = document.getElementById('tunnel-info');
-  if (data.active_tunnel) {
-    tunnelDiv.innerHTML =
-      '<div class="tunnel-method">'+data.active_tunnel.method+'</div>' +
-      '<div class="tunnel-proxy">SOCKS5 127.0.0.1:'+data.active_tunnel.port+'</div>';
+  if (data.servers && data.servers.length > 0) {
+    tunnelDiv.innerHTML = data.servers.map(s =>
+      '<div style="margin-bottom:10px"><div class="tunnel-method">'+esc(s.name)+'</div>' +
+      '<div class="tunnel-proxy" style="overflow-wrap:anywhere">'+esc(s.host)+'</div></div>').join('');
   } else {
-    tunnelDiv.innerHTML = '<div class="tunnel-inactive">No active tunnel</div>';
+    tunnelDiv.innerHTML = '<div class="tunnel-inactive">No servers configured. Add one with <code>nowifi setup</code>.</div>';
   }
 
   // Methods table
@@ -399,11 +404,11 @@ function updateUI(data) {
         : '<span class="badge-no">NO</span>';
       rows += '<tr>' +
         '<td style="text-align:right;color:var(--text-muted)">'+m.number+'</td>' +
-        '<td>'+m.name+'</td>' +
+        '<td>'+esc(m.name)+(m.labels ? '<div style="color:var(--text-muted);font-size:0.8em">'+esc(m.labels)+'</div>' : '')+'</td>' +
         '<td style="text-align:center">'+fBadge+'</td>' +
-        '<td style="text-align:center"><span class="'+confClass(m.confidence)+'">'+m.confidence+'</span></td>' +
-        '<td style="color:var(--text-dim)">'+m.reason+'</td>' +
-        '<td style="color:var(--text-muted)">'+m.risk+'</td>' +
+        '<td style="text-align:center"><span class="'+confClass(m.confidence)+'">'+esc(m.confidence)+'</span></td>' +
+        '<td style="color:var(--text-dim)">'+esc(m.reason)+'</td>' +
+        '<td style="color:var(--text-muted)">'+esc(m.risk)+'</td>' +
         '</tr>';
     }
     document.getElementById('methods-body').innerHTML = rows;
@@ -411,39 +416,13 @@ function updateUI(data) {
     document.getElementById('methods-body').innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;padding:24px">Run Diagnose to assess methods</td></tr>';
   }
 
-  // Bypass results
-  if (data.bypasses && data.bypasses.length > 0) {
-    document.getElementById('bypass-card').style.display = '';
-    let rows = '';
-    for (const b of data.bypasses) {
-      const rBadge = b.success
-        ? '<span class="badge-success">SUCCESS</span>'
-        : '<span class="badge-fail">FAIL</span>';
-      const sevClass = 'sev-'+(b.severity||'low').toLowerCase();
-      rows += '<tr>' +
-        '<td>'+b.method+'</td>' +
-        '<td style="text-align:center">'+rBadge+'</td>' +
-        '<td style="text-align:center"><span class="'+sevClass+'">'+(b.severity||'')+'</span></td>' +
-        '<td style="color:var(--text-dim)">'+b.details+'</td>' +
-        '</tr>';
-    }
-    document.getElementById('bypasses-body').innerHTML = rows;
-  } else {
-    document.getElementById('bypass-card').style.display = 'none';
-  }
-
   // Log
   const logArea = document.getElementById('log-area');
-  if (data.log && data.log.length > 0) {
-    if (data.log.length !== lastLogLen) {
-      // Only append new lines for efficiency
-      const newLines = data.log.slice(lastLogLen);
-      for (const line of newLines) {
-        logArea.textContent += line + '\n';
-      }
-      lastLogLen = data.log.length;
-      logArea.scrollTop = logArea.scrollHeight;
-    }
+  const log = (data.log || []).join('\n');
+  if (log !== lastLog) {
+    logArea.textContent = log;
+    lastLog = log;
+    logArea.scrollTop = logArea.scrollHeight;
   }
 }
 
@@ -466,7 +445,7 @@ function startPolling() {
 // Action handler
 async function doAction(action) {
   try {
-    const resp = await fetch('/api/'+action, {method: 'POST'});
+    const resp = await fetch('/api/'+action, {method: 'POST', headers: {'X-Nowifi-Token': TOKEN}});
     if (!resp.ok && resp.status === 409) {
       // Already busy
     }

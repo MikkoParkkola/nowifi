@@ -64,3 +64,9 @@ type fakeErr struct{}
 func (fakeErr) Error() string { return "exit status 2" }
 
 var errFake error = fakeErr{}
+
+func TestInterfaceConnected(t *testing.T) {
+	if InterfaceConnected("nowifi-missing0") {
+		t.Error("missing interface reported connected")
+	}
+}

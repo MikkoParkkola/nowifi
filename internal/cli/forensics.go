@@ -51,7 +51,7 @@ func init() {
 		"Output directory for the package (default: current directory)")
 	forensicsCmd.Flags().StringVarP(&forensicsFormat, "format", "f", "both",
 		"Output format: both, json, txt")
-	forensicsCmd.Flags().BoolVar(&forensicsJSON, "json", false, "Write only the JSON package")
+	forensicsCmd.Flags().BoolVar(&forensicsJSON, "json", false, "Print the JSON package to stdout (or save it with --output)")
 	forensicsCmd.Flags().BoolVar(&forensicsBaseline, "baseline", false,
 		"Capture-at-full-access mode: also write a baseline-<ts>.txt for later diff")
 	forensicsCmd.Flags().StringVar(&forensicsBaselineFile, "baseline-file", "",
@@ -76,17 +76,33 @@ func runForensics(cmd *cobra.Command, args []string) {
 		failure(fmt.Sprintf("unknown format %q.", forensicsFormat), "Use --format both, json, or txt.")
 		return
 	}
+	if forensicsTimeout <= 0 {
+		failure("--timeout must be a positive number of seconds.", "Try `nowifi forensics --timeout 90`.")
+		return
+	}
+	if forensicsJSON && forensicsOutput == "" && !forensicsBaseline && forensicsBaselineFile == "" {
+		pkg := forensics.Collect(forensics.Options{
+			Iface:        flagInterface,
+			PortalBase:   forensicsPortalBase,
+			TotalTimeout: time.Duration(forensicsTimeout) * time.Second,
+			RunNmap:      forensicsNmap,
+		})
+		data, err := pkg.JSON()
+		if err != nil {
+			failure(fmt.Sprintf("could not encode the package: %v", err), "Run `nowifi forensics` to save files instead.")
+			return
+		}
+		fmt.Println(string(data))
+		return
+	}
 	printBanner("Forensics Mode (read-only, local-only)")
 
 	iface := flagInterface
 	fmt.Printf("  Interface: %s\n", iface)
 
-	// Forensics defaults to the fast path so the total time cap is a backstop,
+	// Forensics uses the fast path so the total time cap is a backstop,
 	// not the common case (stealth sweeps self-sleep and can approach the cap).
 	stealth := false
-	if cmd.Flags().Changed("stealth") {
-		stealth = flagStealth && !flagFast
-	}
 
 	fmt.Print("  Capturing forensic package (read-only)... ")
 	pkg := forensics.Collect(forensics.Options{

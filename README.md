@@ -137,6 +137,8 @@ On Linux there is no system-wide proxy. When a technique provides a local SOCKS5
 
 ## Common Commands and Examples
 
+The full list of commands and flags is in [`docs/REFERENCE.md`](docs/REFERENCE.md).
+
 | Command | What it does |
 |---------|-------------|
 | `sudo nowifi` | Check the connection, ask for confirmation, bypass, maintain access, restore on exit |
@@ -161,12 +163,14 @@ On Linux there is no system-wide proxy. When a technique provides a local SOCKS5
 | `nowifi diagnose` | Read-only security assessment (no changes to network) |
 | `nowifi diagnose --json -o report.json` | Save diagnosis as JSON file |
 | `nowifi diagnose --fast` | Skip probe delays |
+| `nowifi --dry-run --json` | Print the read-only check as JSON |
 | `nowifi forensics` | Capture a portable forensic package of which channels survive enforcement (read-only, no sudo, local-only `holes-<ts>.{txt,json}`) |
+| `nowifi forensics --json` | Print the forensic package as JSON |
 | `nowifi forensics --baseline` | Capture a full-access baseline to diff against later under enforcement |
 | `nowifi report` | Review and submit queued reports from networks nowifi couldn't bypass (consent-gated GitHub issue, MACs redacted) |
 | `sudo nowifi crack --target SSID` | 8-technique WPA/WPA2 cracking pipeline (ordered fastest-to-slowest, stops on first recovered password) |
 | `nowifi crack --scan-only` | Scan for WiFi networks without attacking |
-| `nowifi scan` | Scan nearby WiFi networks with signal/security info |
+| `nowifi scan` | Scan nearby WiFi networks with signal/security info (`--json` for JSON) |
 | `sudo nowifi watch` | Maintain access -- auto-reconnect on session expiry (`--auto-login` for portal login) |
 | `nowifi history` | Show past sessions (`history show latest`, `history clear`, `--json`) |
 | `nowifi tools` | Show which optional external tools are installed |
@@ -203,43 +207,43 @@ These apply when you're connected to WiFi but stuck behind a captive portal logi
 
 A technique counts as successful only when internet traffic works through the path your applications use.
 
-| # | Technique | How it works | Severity |
-|---|-----------|-------------|----------|
-| 1 | **IPv6 bypass** | Portal only filters IPv4; IPv6 passes unfiltered | Critical |
-| 2 | **HTTPS/WS tunnel** | Chisel WebSocket tunnel through HTTPS to your server | Critical |
-| 3 | **CNA User-Agent spoof** | Portal auto-approves Apple CNA/Wispr User-Agent requests | High |
-| 4 | **JS-only bypass** | Portal enforces auth only in JavaScript, not server-side | High |
-| 5 | **HTTP CONNECT abuse** | Tunnel through the portal's transparent proxy via CONNECT | High |
-| 6 | **MAC clone (idle)** | Clone an inactive authenticated device's MAC address | Critical |
-| 7 | **MAC clone (any)** | Clone any authenticated device's MAC from ARP table | Critical |
-| 8 | **DNS tunnel** | IP-over-DNS via iodine (50-500 Kbps) | High |
-| 9 | **ICMP tunnel** | IP-over-ping via hans (100-300 Kbps) | High |
-| 10 | **VPN on port 53** | WireGuard/OpenVPN on DNS port, usually allowed | High |
-| 11 | **Whitelist domain** | Tunnel via whitelisted CDN domain | Medium |
-| 12 | **Session cookie replay** | Sniff and replay portal auth cookies (HTTP portals) | High |
-| 13 | **Portal default creds** | Try default admin passwords on portal management | Critical |
-| 14 | **MAC rotate** | Fresh random MAC for new session/quota/time limit | High |
-| 15 | **DHCP rotate** | New IP via DHCP release/renew cycle | Medium |
-| 16 | **QUIC tunnel** | Hysteria2 over UDP/443 (looks like HTTP/3 to DPI) | Critical |
-| 17 | **CF Workers proxy** | Serverless proxy via Cloudflare Workers (no server needed) | Critical |
-| 18 | **NTP tunnel** | Data encoded in NTP extension fields on UDP/123 | High |
-| 19 | **DoH tunnel** | DNS-over-HTTPS to Cloudflare/Google (whitelisted endpoints) | High |
-| 20 | **CAPPORT extend** | RFC 8908 captive-portal API — surfaces session state and user-portal URL | Medium |
-| 21 | **DoQ tunnel** | DNS-over-QUIC (RFC 9250) to public resolver, bypasses DNS interception | High |
-| 22 | **HTTP/3 tunnel** | Pure-Go QUIC tunnel with ALPN `h3` on UDP/443, SOCKS5 wrapper | Critical |
-| 23 | **DHCP Option 121 route** | CVE-2024-3661 "TunnelVision" — honor DHCP-advertised static routes that bypass the portal's filter chain (serverless) | High |
-| 24 | **ECH domain fronting** | TLS 1.3 Encrypted Client Hello (RFC 9147) cloaks the real SNI behind a CDN cover name | Critical |
-| 25 | **WG-over-WebSocket** | WireGuard/tunnel payloads in WS binary frames on TCP/443 (looks like Teams/Zoom) | Critical |
-| 26 | **Secondary interface** | Use cellular/USB-Ethernet/Bluetooth-PAN to exit the carrier, bypassing portal entirely (serverless) | Critical |
-| 27 | **MASQUE tunnel** | HTTP/3 Extended CONNECT (RFC 9220/9298) — identical to Apple Private Relay/Cloudflare WARP | Critical |
-| 28 | **WebTransport tunnel** | RFC 9220 WebTransport over HTTP/3 — looks like Google Meet/Zoom to DPI | Critical |
-| 29 | **HTTP/2 CONNECT tunnel** | HTTP/2 binary-framed CONNECT — looks like gRPC/Cloud API to DPI | Critical |
-| 30 | **SSE streaming tunnel** | Server-Sent Events downlink + HTTP POST uplink — looks like a news feed | High |
-| C1 | **gRPC bidi streaming tunnel** | HTTP/2 + application/grpc framing — looks like Kubernetes/microservice API traffic | High |
-| C2 | **CONNECT-IP tunnel** | RFC 9484 full IP tunnel via QUIC datagrams — identical to Apple Private Relay | Critical |
-| C3 | **Cloudflare WARP tunnel** | Zero-config — auto-registers free WARP device, tunnels via HTTP/2 CONNECT | Critical |
-| C4 | **Portal self-relay** | Zero-config — tunnels through portal-whitelisted domains (Stripe, Google, Apple) via HTTP/2 CONNECT | Critical |
-| C5 | **TURN relay** | Zero-config — relays through public WebRTC TURN servers on TCP/443, indistinguishable from video calls | High |
+| # | Technique | How it works | Severity | Notes |
+|---|-----------|-------------|----------|-------|
+| 1 | **IPv6 bypass** | Portal only filters IPv4; IPv6 passes unfiltered | Critical | finding only |
+| 2 | **HTTPS/WS tunnel** | Chisel WebSocket tunnel through HTTPS to your server | Critical | needs server |
+| 3 | **CNA User-Agent spoof** | Portal auto-approves Apple CNA/Wispr User-Agent requests | High | - |
+| 4 | **JS-only bypass** | Portal enforces auth only in JavaScript, not server-side | High | - |
+| 5 | **HTTP CONNECT abuse** | Tunnel through the portal's transparent proxy via CONNECT | High | finding only |
+| 6 | **MAC clone (idle)** | Clone an inactive authenticated device's MAC address | Critical | opt-in |
+| 7 | **MAC clone (any)** | Clone any authenticated device's MAC from ARP table | Critical | opt-in |
+| 8 | **DNS tunnel** | IP-over-DNS via iodine (50-500 Kbps) | High | needs server |
+| 9 | **ICMP tunnel** | IP-over-ping via hans (100-300 Kbps) | High | needs server |
+| 10 | **VPN on port 53** | WireGuard/OpenVPN on DNS port, usually allowed | High | needs server |
+| 11 | **Whitelist domain** | Tunnel via whitelisted CDN domain | Medium | finding only, needs server |
+| 12 | **Session cookie replay** | Sniff and replay portal auth cookies (HTTP portals) | High | finding only, opt-in |
+| 13 | **Portal default creds** | Try default admin passwords on portal management | Critical | finding only, opt-in |
+| 14 | **MAC rotate** | Fresh random MAC for new session/quota/time limit | High | - |
+| 15 | **DHCP rotate** | New IP via DHCP release/renew cycle | Medium | - |
+| 16 | **QUIC tunnel** | Hysteria2 over UDP/443 (looks like HTTP/3 to DPI) | Critical | needs server |
+| 17 | **CF Workers proxy** | Serverless proxy via a Cloudflare Worker | Critical | finding only, needs server |
+| 18 | **NTP tunnel** | Data encoded in NTP extension fields on UDP/123 | High | needs server |
+| 19 | **DoH tunnel** | DNS-over-HTTPS to Cloudflare/Google (whitelisted endpoints) | High | finding only, needs server |
+| 20 | **CAPPORT extend** | RFC 8908 captive-portal API — surfaces session state and user-portal URL | Medium | finding only |
+| 21 | **DoQ tunnel** | DNS-over-QUIC (RFC 9250) to public resolver, bypasses DNS interception | High | finding only, needs server |
+| 22 | **HTTP/3 tunnel** | Pure-Go QUIC tunnel with ALPN `h3` on UDP/443, SOCKS5 wrapper | Critical | needs server |
+| 23 | **DHCP Option 121 route** | CVE-2024-3661 "TunnelVision" — honor DHCP-advertised static routes that bypass the portal's filter chain (serverless) | High | - |
+| 24 | **ECH domain fronting** | TLS 1.3 Encrypted Client Hello (RFC 9147) cloaks the real SNI behind a CDN cover name | Critical | needs server |
+| 25 | **WG-over-WebSocket** | WireGuard/tunnel payloads in WS binary frames on TCP/443 (looks like Teams/Zoom) | Critical | needs server |
+| 26 | **Secondary interface** | Use cellular/USB-Ethernet/Bluetooth-PAN to exit the carrier, bypassing portal entirely (serverless) | Critical | finding only |
+| 27 | **MASQUE tunnel** | HTTP/3 Extended CONNECT (RFC 9220/9298) — identical to Apple Private Relay/Cloudflare WARP | Critical | needs server |
+| 28 | **WebTransport tunnel** | RFC 9220 WebTransport over HTTP/3 — looks like Google Meet/Zoom to DPI | Critical | needs server |
+| 29 | **HTTP/2 CONNECT tunnel** | HTTP/2 binary-framed CONNECT — looks like gRPC/Cloud API to DPI | Critical | needs server |
+| 30 | **SSE streaming tunnel** | Server-Sent Events downlink + HTTP POST uplink — looks like a news feed | High | needs server |
+| 31 | **gRPC bidi streaming tunnel** | HTTP/2 + application/grpc framing — looks like Kubernetes/microservice API traffic | High | needs server |
+| 32 | **CONNECT-IP tunnel** | RFC 9484 full IP tunnel via QUIC datagrams — identical to Apple Private Relay | Critical | needs server |
+| 33 | **Cloudflare WARP tunnel** | Zero-config — auto-registers free WARP device, tunnels via HTTP/2 CONNECT | Critical | - |
+| 34 | **Portal self-relay** | Zero-config — tunnels through portal-whitelisted domains (Stripe, Google, Apple) via HTTP/2 CONNECT | Critical | - |
+| 35 | **TURN relay** | Zero-config — relays through public WebRTC TURN servers on TCP/443, indistinguishable from video calls | High | - |
 
 ### When nowifi can't bypass — the self-improving loop
 
@@ -433,6 +437,9 @@ internal/
   detect/                  Portal detection: canary URLs, DNS hijack, vendor fingerprinting
   probe/                   Leak enumeration: DNS, ICMP, IPv6, HTTPS, QUIC, NTP, DoH, ports
   bypass/                  35 portal bypass techniques, ordered most-powerful-first
+  techniques/              Technique registry and labels
+  forensics/, failreport/  Forensic capture and queued failure reports
+  telemetry/               Opt-in anonymous telemetry
   crack/                   WPA cracking: PMKID, handshake, hashcat, WPS, smart crack
   tunnel/                  Tunnel management: chisel, iodine, hans, hysteria
   platform/                OS abstraction: macOS (darwin.go) / Linux (linux.go)

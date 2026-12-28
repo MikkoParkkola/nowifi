@@ -98,19 +98,20 @@ func getWifiInfoSystemProfiler() *WifiInfo {
 			if cn == nil {
 				continue
 			}
-			ssid := cn.Name
-			if ssid == "" || ssid == "<redacted>" {
+			ssid, bssid, hint := cn.Name, cn.BSSID, ""
+			if ssid == "" || ssid == RedactedSSID {
 				// macOS Sequoia+ redacts SSID without Location Services.
-				// Try DNS search domain as a hint.
-				if hint := ssidFromDNSSearchDomain(); hint != "" {
-					ssid = hint + " (from DNS)"
-				} else {
-					ssid = RedactedSSID
-				}
+				// Keep any DNS search domain guess apart from the SSID.
+				ssid = RedactedSSID
+				hint = ssidFromDNSSearchDomain()
+			}
+			if bssid == RedactedSSID {
+				bssid = ""
 			}
 			return &WifiInfo{
+				NameHint: hint,
 				SSID:     ssid,
-				BSSID:    cn.BSSID,
+				BSSID:    bssid,
 				Channel:  fmt.Sprint(cn.Channel),
 				Security: cn.Security,
 				RSSI:     parseRSSI(cn.SignalNoise),

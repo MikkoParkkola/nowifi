@@ -39,8 +39,8 @@ func describeConnection(p *detect.PortalInfo, online bool) connectionStatus {
 	switch {
 	case online:
 		return connectionStatus{stateOnline, "You are online. Internet traffic works.", "Nothing to do."}
-	case p.NoResponse && p.Gateway == "":
-		return connectionStatus{stateOffline, "You appear to be offline. No network gateway was found.",
+	case p.Offline || (p.NoResponse && p.Gateway == ""):
+		return connectionStatus{stateOffline, "You appear to be offline. This interface has no working network connection.",
 			"Join a Wi-Fi network, or choose another interface with --interface."}
 	case p.NoResponse || p.Type == detect.PortalFirewall:
 		return connectionStatus{stateBlocked, "The network is connected, but internet traffic is blocked.",
@@ -70,19 +70,22 @@ func printConnectionStatus(w io.Writer, s connectionStatus) {
 
 // networkName returns the SSID, or "" when the OS hides it.
 func networkName(wifi *platform.WifiInfo) string {
-	if wifi == nil || wifi.SSID == platform.RedactedSSID {
-		return ""
-	}
-	return wifi.SSID
+	return wifi.NetworkName()
 }
 
 func describeWifi(wifi *platform.WifiInfo, err error) string {
 	if err != nil || wifi == nil {
 		return fmt.Sprintf("interface %s (no Wi-Fi details: %v)", flagInterface, err)
 	}
+	if wifi.SSID == platform.UnknownSSID {
+		return "interface " + flagInterface + " (no Wi-Fi network name)"
+	}
 	name := networkName(wifi)
 	if name == "" {
 		name = "hidden network name"
+		if wifi.NameHint != "" {
+			name += ", possibly " + wifi.NameHint + " (from DNS)"
+		}
 		if wifi.SSID == platform.RedactedSSID {
 			name += " (allow Location Services for your terminal to show it)"
 		}

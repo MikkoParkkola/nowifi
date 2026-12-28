@@ -166,8 +166,8 @@ func unknownConfigKey(key string) error {
 }
 
 func redactConfigValue(value string) string {
-	if value == "" {
-		return ""
+	if !strings.Contains(value, "://") {
+		return value
 	}
 	return server.RedactURLSecrets(value)
 }
@@ -183,8 +183,9 @@ func configEntries() []configEntry {
 	defaults := cfgpkg.Defaults()
 	stringEntry := func(key, _ string, get func(*cfgpkg.Config) string, set func(*cfgpkg.Config, string), unset func(*cfgpkg.Config), validate func(string) (string, error)) configEntry {
 		return configEntry{
-			Key: key,
-			Get: get,
+			Key:    key,
+			Secret: true,
+			Get:    get,
 			Set: func(cfg *cfgpkg.Config, value string) error {
 				value = strings.TrimSpace(value)
 				if validate != nil {

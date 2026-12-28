@@ -20,6 +20,7 @@ import (
 	"github.com/MikkoParkkola/nowifi/internal/config"
 	"github.com/MikkoParkkola/nowifi/internal/crack"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
+	"github.com/MikkoParkkola/nowifi/internal/report"
 	"github.com/MikkoParkkola/nowifi/internal/server"
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
 	"github.com/MikkoParkkola/nowifi/internal/tunnel"
@@ -59,6 +60,7 @@ func buildRootLongDescription() string {
 	fmt.Fprintf(&b, "  WPA cracking (%d):   nowifi crack\n", crack.WPAGroupTechniqueCount)
 	fmt.Fprintf(&b, "  Smart cracking (%d): nowifi crack\n", crack.SmartGroupTechniqueCount)
 	fmt.Fprintln(&b)
+	fmt.Fprintln(&b, "Before going offline, run `nowifi setup` and `nowifi tools -d`.")
 	fmt.Fprintln(&b, "Server options are listed by `nowifi server flags`.")
 
 	return strings.TrimRight(b.String(), "\n")
@@ -149,10 +151,11 @@ func init() {
 	rootCmd.Flags().BoolVar(&flagStealth, "stealth", true, "Randomized probe timing (default)")
 	rootCmd.Flags().BoolVar(&flagFast, "fast", false, "Skip stealth delays")
 	rootCmd.Flags().BoolVarP(&flagProbeOnly, "probe-only", "p", false, "Read-only diagnosis (same as nowifi diagnose)")
+	rootCmd.Flags().BoolVar(&diagnoseJSON, "json", false, "Print the --probe-only or --dry-run report as JSON")
 	rootCmd.Flags().BoolVar(&flagDryRun, "dry-run", false, "Read-only diagnosis listing feasible techniques (same as nowifi diagnose)")
 	rootCmd.Flags().BoolVarP(&flagAutoBypass, "auto", "y", false, "Confirm in advance that you are authorized and skip the prompt")
 	rootCmd.Flags().BoolVar(&flagAllowOthers, "allow-affects-others", false, "Enable techniques that affect other devices or the network operator")
-	rootCmd.Flags().BoolVar(&flagPlain, "plain", false, "Use plain text output instead of the full-screen view")
+	rootCmd.PersistentFlags().BoolVar(&flagPlain, "plain", false, "Use plain text output without color or the full-screen view")
 	rootCmd.Flags().BoolVarP(&flagQuiet, "quiet", "q", false, "Print only the outcome")
 	rootCmd.Flags().BoolVarP(&flagVerbose, "verbose", "V", false, "Print detailed progress")
 
@@ -356,6 +359,10 @@ func autoDiscoverServers(cmd *cobra.Command) {
 // validateFlags validates all user-provided CLI flags at the boundary
 // before they can reach any exec.Command call. Rejects invalid input early.
 func validateFlags(cmd *cobra.Command, args []string) error {
+	if flagPlain {
+		useColor = false
+		report.DisableColor()
+	}
 	if err := resolveInterface(cmd); err != nil {
 		// Let the user repair a bad saved interface with `nowifi config`.
 		if cmd == configCmd || cmd.Parent() == configCmd {
@@ -371,6 +378,9 @@ func validateFlags(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
+	if diagnoseJSON && !flagDryRun && !flagProbeOnly {
+		return fmt.Errorf("--json needs --probe-only or --dry-run; for example: nowifi --dry-run --json")
+	}
 	// Load saved config as defaults for unset flags.
 	loadConfigDefaults(cmd)
 	if err := validateServerFlags(); err != nil {

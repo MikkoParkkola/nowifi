@@ -113,11 +113,7 @@ func ApplyStealth(state *StealthState) error {
 	if state.OriginalIPv6HopLimit > 0 {
 		_ = writeSysctl(hopLimitKey, 65)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "pfctl", "-a", "nowifi-stealth", "-f", "-")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("scrub out on %s all random-id min-ttl 64 max-mss 1460\n", state.Interface))
-	if err := cmd.Run(); err != nil {
+	if err := loadPFRules(state.Interface); err != nil {
 		return fmt.Errorf("failed to load PF rules: %w", err)
 	}
 	state.PFRulesAdded = true
@@ -125,6 +121,19 @@ func ApplyStealth(state *StealthState) error {
 		_, _ = stateCmd(3*time.Second, "pfctl", "-e")
 	}
 	return nil
+}
+
+// pfLoadCmd passes the PF rules on stdin so no temporary file is needed.
+func pfLoadCmd(ctx context.Context, iface string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "pfctl", "-a", "nowifi-stealth", "-f", "-")
+	cmd.Stdin = strings.NewReader(fmt.Sprintf("scrub out on %s all random-id min-ttl 64 max-mss 1460\n", iface))
+	return cmd
+}
+
+var loadPFRules = func(iface string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return pfLoadCmd(ctx, iface).Run()
 }
 
 // RestoreStealth restores the captured TTL and hop limit and removes the PF rules.

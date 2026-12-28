@@ -42,6 +42,19 @@ func gsettingsCmd(args ...string) []string {
 	return append([]string{"gsettings"}, args...)
 }
 
+// desktopProxy reports whether GNOME proxy settings of a desktop session
+// can be changed. Without a session bus, gsettings would only change the
+// settings of the root account.
+var desktopProxy = func() bool {
+	if !hasCmd("gsettings") {
+		return false
+	}
+	if os.Geteuid() == 0 && os.Getenv("SUDO_UID") != "" && os.Getenv("SUDO_UID") != "0" {
+		return gsettingsCmd()[0] == "sudo"
+	}
+	return os.Getenv("DBUS_SESSION_BUS_ADDRESS") != ""
+}
+
 func gsettingsGet(schema, key string) (string, bool) {
 	out, err := stateCmd(5*time.Second, gsettingsCmd("get", schema, key)...)
 	if err != nil {
@@ -66,7 +79,7 @@ func CaptureSystemProxy(string) ProxyState {
 			st.Env[k] = v
 		}
 	}
-	if hasCmd("gsettings") {
+	if desktopProxy() {
 		if mode, ok := gsettingsGet("org.gnome.system.proxy", "mode"); ok {
 			st.Mode = mode
 			st.Enabled = mode == "manual"
@@ -87,8 +100,11 @@ func RestoreSystemProxy(_ string, st ProxyState) error {
 			_ = os.Unsetenv(k)
 		}
 	}
-	if st.Mode == "" || !hasCmd("gsettings") {
+	if st.Mode == "" {
 		return nil
+	}
+	if !desktopProxy() {
+		return fmt.Errorf("cannot reach the desktop session to restore the GNOME proxy; run `sudo nowifi reset` from that session")
 	}
 	switch st.Mode {
 	case "none", "manual", "auto":
@@ -124,7 +140,10 @@ func SetSystemProxy(iface string, port int) error {
 	for _, k := range proxyEnvKeys {
 		_ = os.Setenv(k, proxyURL)
 	}
-	if hasCmd("gsettings") {
+	if desktopProxy() {
+		if _, ok := gsettingsGet("org.gnome.system.proxy", "mode"); !ok {
+			return nil
+		}
 		_ = gsettingsSet("org.gnome.system.proxy.socks", "host", "127.0.0.1")
 		_ = gsettingsSet("org.gnome.system.proxy.socks", "port", strconv.Itoa(port))
 		_ = gsettingsSet("org.gnome.system.proxy", "mode", "manual")
@@ -137,7 +156,7 @@ func ClearSystemProxy(iface string) error {
 	for _, k := range proxyEnvKeys {
 		_ = os.Unsetenv(k)
 	}
-	if hasCmd("gsettings") {
+	if desktopProxy() {
 		_ = gsettingsSet("org.gnome.system.proxy", "mode", "none")
 	}
 	return nil
@@ -145,7 +164,11 @@ func ClearSystemProxy(iface string) error {
 
 // ProxyHint explains how applications can use a local SOCKS proxy on Linux.
 func ProxyHint(port int) string {
-	return fmt.Sprintf("Linux has no system-wide proxy. Point applications at SOCKS5 127.0.0.1:%d, for example: export ALL_PROXY=socks5h://127.0.0.1:%d", port, port)
+	prefix := "Linux cannot route every application through this proxy."
+	if desktopProxy() {
+		prefix = "GNOME proxy settings were updated. Other applications need to be pointed here."
+	}
+	return fmt.Sprintf("%s Use SOCKS5 host 127.0.0.1 and port %d, for example: export ALL_PROXY=socks5h://127.0.0.1:%d", prefix, port, port)
 }
 
 func stealthRule(kind, op, iface string) []string {

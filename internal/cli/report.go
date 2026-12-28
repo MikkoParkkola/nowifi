@@ -68,8 +68,8 @@ func runReport(cmd *cobra.Command, args []string) {
 	case reportList:
 		fmt.Printf("%d pending report(s):\n", len(pending))
 		for _, e := range pending {
-			fmt.Printf("  %s  provider=%s ssid=%s  %d open channels\n",
-				e.TS, dash(e.Provider), dash(e.SSID), e.HolesCount)
+			fmt.Printf("  %s  provider=%s  %d open channels\n",
+				e.TS, dash(e.Provider), e.HolesCount)
 		}
 	case reportDryRun:
 		for _, e := range pending {
@@ -83,6 +83,10 @@ func runReport(cmd *cobra.Command, args []string) {
 		}
 	case reportYes:
 		for _, e := range pending {
+			if e.Declined {
+				fmt.Printf("%s: skipped because you declined it earlier. Use `nowifi report` to reconsider it.\n", e.TS)
+				continue
+			}
 			url, body, serr := failreport.SubmitEntry(e.ID)
 			if serr != nil {
 				fail()

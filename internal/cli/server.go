@@ -41,7 +41,8 @@ var serverCreateCmd = &cobra.Command{
 	Short: "Create a tunnel server (CF Worker, Quick Tunnel, Codespace, or VPS)",
 	Long: `Create a tunnel server.
 
-Cloudflare Worker and VPS addresses are saved to your configuration for reuse.
+Cloudflare Worker, Codespace, and VPS addresses are saved to your
+configuration for reuse and removed again when you destroy the server.
 A VPS keeps running and billing until you destroy it with
 "nowifi server destroy". Its chisel services stop after --ttl hours.
 
@@ -85,7 +86,7 @@ var serverDestroyCmd = &cobra.Command{
 	Long: `Destroy a tunnel server.
 
 Examples:
-  nowifi server destroy 12345678          # Destroy specific server
+  nowifi server destroy 12345678 --token do_xxx # Destroy a VPS
   nowifi server destroy nowifi-proxy      # Destroy CF Worker
   nowifi server destroy --all             # Destroy everything`,
 	Run: runServerDestroy,
@@ -178,6 +179,8 @@ func init() {
 		"Enable UDP-over-WebSocket mode (cloudflare-quick only); starts in-process udpws bridge")
 
 	// server destroy flags.
+	serverDestroyCmd.Flags().StringVar(&serverToken, "token", "",
+		"API token for cloud provider")
 	serverDestroyCmd.Flags().BoolVar(&serverDestroyAll, "all", false,
 		"Destroy all active servers")
 
@@ -201,6 +204,7 @@ func runServerCreate(cmd *cobra.Command, args []string) {
 	switch serverProvider {
 	case "github-codespace":
 		fmt.Println("\nnowifi — GitHub Codespace Relay")
+		fmt.Println("  Note: GitHub logs your account and source IP. This relay is not anonymous.")
 		fmt.Println()
 		p, ok := server.Get("github_codespace")
 		if !ok {
@@ -222,6 +226,8 @@ func runServerCreate(cmd *cobra.Command, args []string) {
 		}
 		fmt.Printf("  %s Codespace: %s\n", green("OK"), info.ServerID)
 		fmt.Printf("  URL: %s\n", info.URL)
+		fmt.Println("  Saved to your configuration as tunnel_server; later runs use it automatically.")
+		fmt.Printf("  %s The Codespace keeps running until you run: nowifi server destroy %s\n", yellow("NOTE"), info.ServerID)
 	case "cloudflare-quick":
 		fmt.Println("\nnowifi — Cloudflare Quick Tunnel")
 		if serverTarget == "" {
@@ -231,6 +237,7 @@ func runServerCreate(cmd *cobra.Command, args []string) {
 			os.Exit(1)
 		}
 		fmt.Printf("  Target: %s\n", serverTarget)
+		fmt.Println("  Note: Cloudflare logs the source IP of this tunnel. It is not anonymous.")
 		if serverUDP {
 			fmt.Println("  Mode: UDP-over-WebSocket")
 		}
@@ -293,13 +300,13 @@ func runServerCreate(cmd *cobra.Command, args []string) {
 			fmt.Println()
 			os.Exit(1)
 		}
-		fmt.Printf("  %s Server created: %s\n", green("OK"), info.IP)
+		fmt.Printf("  %s Server created: %s (ID %s)\n", green("OK"), info.IP, info.ServerID)
 		fmt.Printf("  Tunnel URL: %s\n", server.RedactURLSecrets(info.URL))
 		fmt.Println("  Saved to your configuration with its credential; later runs use it automatically.")
 		if serverTTL > 0 {
 			fmt.Printf("  Lifetime: chisel services stop after %dh.\n", serverTTL)
 		}
-		fmt.Printf("  %s The VPS keeps running and billing until you run: nowifi server destroy %s\n", yellow("NOTE"), info.ServerID)
+		fmt.Printf("  %s The VPS keeps running and billing until you run: nowifi server destroy %s --token <api-token>\n", yellow("NOTE"), info.ServerID)
 	default:
 		fmt.Printf("  Unknown provider %q. Available: cloudflare, cloudflare-quick, github-codespace, digitalocean, hetzner\n", serverProvider)
 		os.Exit(1)
@@ -326,8 +333,8 @@ func runServerList(cmd *cobra.Command, args []string) {
 		return
 	}
 
-	fmt.Printf("  %-20s  %-16s  %-20s  %-8s  %s\n",
-		bold("Provider"), bold("IP"), bold("URL"), bold("TTL"), bold("Created"))
+	fmt.Printf("  %-20s  %-16s  %-16s  %-20s  %-8s  %s\n",
+		bold("Provider"), bold("ID"), bold("IP"), bold("URL"), bold("TTL"), bold("Created"))
 	for _, s := range servers {
 		ip := s.IP
 		if ip == "" {
@@ -341,8 +348,8 @@ func runServerList(cmd *cobra.Command, args []string) {
 		if len(created) > 19 {
 			created = created[:19]
 		}
-		fmt.Printf("  %-20s  %-16s  %-20s  %-8s  %s\n",
-			s.Provider, ip, server.RedactURLSecrets(s.URL), ttl, dim(created))
+		fmt.Printf("  %-20s  %-16s  %-16s  %-20s  %-8s  %s\n",
+			s.Provider, s.ServerID, ip, server.RedactURLSecrets(s.URL), ttl, dim(created))
 	}
 
 	// Check for expired servers.
@@ -450,7 +457,8 @@ func runServerInfo(cmd *cobra.Command, args []string) {
 	}
 
 	fmt.Println()
-	fmt.Println("  Get a free server: nowifi server create")
+	fmt.Println("  Create a VPS:      nowifi server create -p digitalocean --token <api-token>")
+	fmt.Println("  Run your own:      nowifi server listen")
 	fmt.Println("  Or use your own:   sudo nowifi -t https://your-server.example.com")
 	fmt.Println()
 }

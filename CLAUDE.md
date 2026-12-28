@@ -18,7 +18,7 @@ Scope boundary: nowifi is **not an MCP server**. It is a standalone CLI tool. `A
 - **43 techniques** total: 35 captive-portal bypass + 8 WPA cracking
 - **Build**: Go 1.26.12 · Bubbletea TUI · Cobra CLI · quic-go · systray
 - **Distribution**: Homebrew tap · direct binaries on darwin-arm64 / darwin-amd64 / linux-amd64 / linux-arm64
-- **CI**: cross-compile all targets from ubuntu-latest (recent consolidation)
+- **CI**: Linux tests plus a network-namespace session test (`make test-netns`) and macOS tests (`make test-macos`); releases cross-compile from ubuntu-latest
 - **Coverage**: udpws 95.6% · server 84.7% (recent #30 lift)
 - **Telemetry**: opt-in anonymous usage reporting (zero-cost path)
 
@@ -57,6 +57,7 @@ Scope boundary: nowifi is **not an MCP server**. It is a standalone CLI tool. `A
 - **Venue-aware ordering**: airline pattern exists; mirror for hotels / cafes / conference networks when the data supports it.
 - **Coverage**: maintain udpws 95%+, server 80%+. Regressions are blocking.
 - **Release flow**: bump version → tag → GitHub Release workflow cross-compiles all targets → homebrew formula sync PR → verify `nowifi --version` matches on each platform.
+- **Docs**: run `make docs` after changing commands, flags, or techniques; CI checks documented commands and versions.
 - **Security disclosure**: the repo has `SECURITY.md` (recent contributor template addition); point reporters there.
 
 ## Where to Look

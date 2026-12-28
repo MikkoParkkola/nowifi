@@ -119,6 +119,9 @@ Examples:
 }
 
 func runRecon(cmd *cobra.Command, args []string) error {
+	if asJSON, _ := cmd.Flags().GetBool("json"); !asJSON {
+		return fmt.Errorf("recon only produces JSON")
+	}
 	outPath, _ := cmd.Flags().GetString("output")
 	iface, _ := cmd.Flags().GetString("iface")
 	if iface == "" {

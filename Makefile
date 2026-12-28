@@ -4,7 +4,7 @@ GO_RUN := GOTOOLCHAIN=go$(GO_VERSION) go
 GO_TESTFLAGS ?=
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: build clean test test-short test-coverage vet lint ci all release-archives darwin-arm64 darwin-amd64 linux-arm64 linux-amd64
+.PHONY: build clean docs test test-netns test-macos test-short test-coverage vet lint ci all release-archives darwin-arm64 darwin-amd64 linux-arm64 linux-amd64
 
 # Native build (CGO enabled on darwin → menubar included)
 build:
@@ -40,6 +40,16 @@ test:
 test-short:
 	$(GO_RUN) test -short $(GO_TESTFLAGS) ./...
 
+# Linux only: run full sessions in an isolated network namespace (needs sudo).
+test-netns:
+	mkdir -p bin
+	$(GO_RUN) test -c -o bin/cli.test ./internal/cli
+	sudo bin/cli.test -test.run '^TestSessionInNetworkNamespace$$' -test.v
+
+# Packages with platform-specific behavior.
+test-macos:
+	$(GO_RUN) test -count=1 ./internal/platform ./internal/guard ./internal/cli ./internal/ui ./internal/detect ./internal/config ./internal/capture ./internal/failreport ./internal/toolchain
+
 test-coverage:
 	$(GO_RUN) test $(GO_TESTFLAGS) -coverprofile=coverage.out ./...
 	$(GO_RUN) tool cover -func=coverage.out
@@ -58,6 +68,10 @@ lint: vet
 	else \
 		echo "govulncheck not installed, skipping"; \
 	fi
+
+# Regenerate docs/REFERENCE.md and the README technique table.
+docs:
+	UPDATE_DOCS=1 $(GO_RUN) test -count=1 -run 'TestReferenceDocIsCurrent|TestReadmeTechniqueTable' ./internal/cli
 
 ci: build vet test
 

@@ -960,3 +960,24 @@ func TestCFQuickProvider_Destroy_CallsDestroyCloudflareQuick(t *testing.T) {
 		t.Fatalf("cfQuickProvider.Destroy: %v", err)
 	}
 }
+
+func TestDestroyServerForgetsSavedAddress(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	info := &Info{Provider: "cloudflare_quick", ServerID: "q", Status: "active", URL: "https://example.test"}
+	if err := SaveServer(info); err != nil {
+		t.Fatal(err)
+	}
+	if err := persistConfigValue("tunnel_server", info.URL); err != nil {
+		t.Fatal(err)
+	}
+	if err := persistConfigValue("cf_workers_url", "https://other.test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := DestroyServer(info, ""); err != nil {
+		t.Fatal(err)
+	}
+	cfg := LoadConfig()
+	if cfg["tunnel_server"] != "" || cfg["cf_workers_url"] != "https://other.test" {
+		t.Fatalf("unexpected config after destroy: %v", cfg)
+	}
+}

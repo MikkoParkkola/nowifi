@@ -133,8 +133,10 @@ func collectDoctorChecks() []doctorCheck {
 		required("Network interface", false, fmt.Sprintf("%q was not found; pass --interface", iface))
 	}
 
-	if _, err := config.Load(); err != nil {
+	if cfg, err := config.Load(); err != nil {
 		required("Configuration", false, fmt.Sprintf("%s: %v", config.Path(), err))
+	} else if key := invalidSavedServer(cfg); key != "" {
+		required("Configuration", false, fmt.Sprintf("saved value %q is invalid; run `nowifi config unset %s`", key, key))
 	} else {
 		required("Configuration", true, config.Path())
 	}
@@ -203,4 +205,18 @@ func collectDoctorChecks() []doctorCheck {
 	optional("Internet reachable", inetOK, inetDetail)
 
 	return checks
+}
+
+// invalidSavedServer returns the key of the first invalid saved server value.
+func invalidSavedServer(cfg *config.Config) string {
+	for _, f := range serverFlags {
+		val := *f.field(cfg)
+		if val == "" || f.validate == nil {
+			continue
+		}
+		if _, err := f.validate(val); err != nil {
+			return f.key
+		}
+	}
+	return ""
 }

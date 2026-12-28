@@ -68,3 +68,39 @@ func TestParseDefaultRouteInterface(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestLinuxDesktopProxyRestored(t *testing.T) {
+	orig := desktopProxy
+	desktopProxy = func() bool { return true }
+	t.Cleanup(func() { desktopProxy = orig })
+	calls := fakeStateCmd(t, func(c string) (string, error) {
+		switch {
+		case strings.HasSuffix(c, "get org.gnome.system.proxy mode"):
+			return "'none'\n", nil
+		case strings.HasSuffix(c, "socks host"):
+			return "'proxy.corp'\n", nil
+		case strings.HasSuffix(c, "socks port"):
+			return "3128\n", nil
+		}
+		return "", nil
+	})
+	st := CaptureSystemProxy("wlan0")
+	_ = SetSystemProxy("wlan0", 1081)
+	if !strings.Contains(ProxyHint(1081), "127.0.0.1") {
+		t.Error("missing proxy hint")
+	}
+	*calls = nil
+	if err := RestoreSystemProxy("wlan0", st); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(*calls, "\n")
+	for _, want := range []string{"socks host proxy.corp", "socks port 3128", "mode none"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("restore missing %q in:\n%s", want, got)
+		}
+	}
+	desktopProxy = func() bool { return false }
+	if err := RestoreSystemProxy("wlan0", st); err == nil {
+		t.Error("expected an error when the desktop session is unreachable")
+	}
+}

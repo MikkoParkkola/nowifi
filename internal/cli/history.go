@@ -45,6 +45,7 @@ func init() {
 		Short: "Delete all saved sessions",
 		RunE:  runHistoryClear,
 	}
+	show.Flags().BoolVar(&historyJSON, "json", false, "Print the session as JSON")
 	clear.Flags().BoolVarP(&historyYes, "yes", "y", false, "Delete without asking")
 	historyCmd.AddCommand(show, clear)
 }
@@ -72,6 +73,14 @@ func runHistoryShow(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("no session %q; run `nowifi history` to list sessions", args[0])
 	}
 	out := cmd.OutOrStdout()
+	if historyJSON {
+		data, err := json.MarshalIndent(rec, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, string(data))
+		return nil
+	}
 	fmt.Fprintf(out, "Session %s\n", rec.ID)
 	fmt.Fprintf(out, "  Network:  %s\n  Gateway:  %s\n  Vendor:   %s\n  Duration: %s\n", dash(rec.SSID), dash(rec.Gateway), dash(rec.Vendor), dash(rec.Duration))
 	if rec.Success {

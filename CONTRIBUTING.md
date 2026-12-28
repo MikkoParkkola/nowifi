@@ -12,6 +12,9 @@ go test ./...
 make lint
 ```
 
+Run `make docs` after changing commands, flags, or techniques. On Linux,
+`make test-netns` runs a full session in an isolated network namespace.
+
 ## Development
 
 ### Prerequisites

@@ -9,6 +9,7 @@ Run these locally for security-sensitive changes:
 
 ```bash
 make ci
+make test-netns   # Linux, needs sudo
 go test -race -count=1 ./...
 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4 run
 go run honnef.co/go/tools/cmd/staticcheck@latest ./...
@@ -33,6 +34,7 @@ signatures, and GitHub provenance attestations.
 | TTL and hop limit | Stealth mode restores IPv4 TTL but leaves IPv6 hop limit changed | Store and restore both IPv4 TTL and IPv6 hop limit |
 | Bootstrap downloads | Cloud-init executes unchecked remote binaries as root | Pin version and verify SHA-256 before install |
 | Generated URLs and logs | Secrets leak through config display, logs, or result details | Redact `nowifi_token` and provider tokens in every user-visible path |
+| Web dashboard | Other websites trigger dashboard actions | Serve only the loopback host, reject foreign origins, and require the page token for actions |
 | GitHub Actions | CI warnings hide real failures or cache the wrong module | Use Node 24-capable actions and point Go caches at `go.sum` |
 | Release artifacts | Users cannot verify binary origin or contents | Publish checksums, SBOMs, keyless signatures, and provenance attestations for every archive |
 
@@ -40,14 +42,17 @@ signatures, and GitHub provenance attestations.
 
 | Finding | Coverage |
 | --- | --- |
-| PF temp file safety | Manual review gate plus `state_darwin.go` implementation passing rules on stdin |
-| Session cleanup wait | `TestSessionInterruptDuringProbe`, `TestSessionInterruptDuringBypass`, `TestSessionReconnectRegistersAndRestoresTunnels` |
+| PF temp file safety | `TestDarwinPFRulesUseStdin` (macOS) |
+| Session cleanup wait | `TestSessionInterruptDuringProbe`, `TestSessionInterruptDuringBypass`, `TestSessionReconnectRegistersAndRestoresTunnels`, `TestSessionInterruptDuringReconnect` |
 | Restore journal | `TestRestoreUndoesEveryRecordedChange`, `TestJournalReplay`, `TestIncompleteRestoreKeepsJournal` |
 | Tunnel server auth | `TestServersRequireCredential`, `TestHTTPModesRejectMissingCredential`, `TestPrivateTargetsBlockedByDefault` |
 | Worker auth | `TestCloudflareWorkerJS_RequiresToken`, CF Worker URL validation tests, config redaction tests |
 | CF test isolation | `TestTryCFWorkers_NoURL` uses injected dependencies; telemetry/config tests use temp homes |
-| Missing MAC restore target | Guard setup failure tests and audit abort behavior review gate |
-| IPv6 hop limit restore | `TestRestoreStealthRestoresCapturedValues` plus platform state review gate |
+| Missing MAC restore target | `TestStartGuardRefusesUnsafeSessions` |
+| IPv6 hop limit restore | `TestRestoreStealthRestoresCapturedValues`, `TestLinuxStealthRemovesTheRulesItAdded`, `TestDarwinStealthRoundTrip` |
+| Full session restore | `TestSessionInNetworkNamespace` (Linux) |
+| Proxy restore | `TestLinuxProxyEnvRestored`, `TestLinuxDesktopProxyRestored`, `TestDarwinProxyRestored` |
+| Dashboard origin checks | `TestDashboardRejectsForeignRequests` |
 | VPS checksum verification | `TestCloudInitScript_ContainsChisel` asserts checksum verification before install |
 
 ## Operator Notes

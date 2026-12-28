@@ -12,8 +12,8 @@
 //	     are authorised to test the target network. The assertion is appended
 //	     to ~/.nowifi/audit.log (0600).
 //
-//	G3 – Disclosure: rendered by the setup cascade in cli/setup.go before
-//	     offering this provider to the user.
+//	G3 – Disclosure: rendered by `nowifi server create` before the tunnel
+//	     starts.
 package server
 
 import (
@@ -84,7 +84,7 @@ var QuickTunnelURLRE = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.co
 // Two mandatory security guardrails are enforced:
 //
 //	G1: operator must assert authorization before cloudflared is spawned.
-//	G3: disclosure rendered by the caller (setup.go cascade).
+//	G3: disclosure rendered by the caller (nowifi server create).
 //
 // The caller is responsible for keeping the process alive; cloudflared exits
 // when ctx is cancelled.  For foreground use, pass a cancellable context and

@@ -39,11 +39,11 @@ proxy. Pure read-only assessment.
 }
 
 func init() {
+	diagnoseCmd.Flags().StringVarP(&diagnoseReportFormat, "format", "f", "terminal",
+		"Output format: terminal, json, markdown")
 	diagnoseCmd.Flags().StringVarP(&diagnoseReportFormat, "report", "r", "terminal",
-		"Report format: terminal, markdown, json")
-	diagnoseCmd.Flags().StringVar(&diagnoseReportFormat, "format", "terminal",
-		"Report format: terminal, markdown, json")
-	_ = diagnoseCmd.Flags().MarkHidden("format")
+		"Alias for --format")
+	_ = diagnoseCmd.Flags().MarkHidden("report")
 	diagnoseCmd.Flags().BoolVar(&diagnoseJSON, "json", false, "Print the report as JSON")
 	diagnoseCmd.Flags().BoolVar(&diagnoseFast, "fast", false, "Skip probe delays")
 	diagnoseCmd.Flags().StringVarP(&diagnoseOutput, "output", "o", "",
@@ -61,7 +61,7 @@ func diagnoseFormat() (string, error) {
 		return "", fmt.Errorf("unknown report format %q: use terminal, markdown, or json", format)
 	}
 	if diagnoseOutput != "" && format == "terminal" {
-		return "", fmt.Errorf("--output needs a file format: add -r markdown or --json")
+		return "", fmt.Errorf("--output needs a file format: add --format markdown or --json")
 	}
 	return format, nil
 }
@@ -94,9 +94,22 @@ func runDiagnose(cmd *cobra.Command, args []string) error {
 	fmt.Fprintln(progress, "  Checking the connection...")
 	portalInfo := detect.DetectPortal(iface)
 	status := describeConnection(portalInfo, checkOnline(context.Background()))
-	printConnectionStatus(progress, status)
+	if format != "terminal" {
+		printConnectionStatus(progress, status)
+	}
+	if status.State == stateOffline {
+		rPortal := mapPortalInfo(portalInfo, wifi)
+		rPortal.IsCaptive = false
+		rPortal.PortalType = string(detect.PortalNone)
+		rPortal.Diagnosis = buildDiagnosis(status, &probe.ProbeResults{}, portalInfo, nil)
+		return emitDiagnosis(format, rPortal, report.ProbeResults{})
+	}
 
-	fmt.Fprintln(progress, "  Probing protocols...")
+	if stealth {
+		fmt.Fprintln(progress, "  Probing protocols (add --fast to skip delays)...")
+	} else {
+		fmt.Fprintln(progress, "  Probing protocols...")
+	}
 	probes := probe.ProbeAllWithProgress(context.Background(), iface, stealth, extractHost(flagTunnelServer),
 		func(name string, done, open bool) {
 			if done {
@@ -107,8 +120,10 @@ func runDiagnose(cmd *cobra.Command, args []string) error {
 	bpConfig := buildBypassConfig(portalInfo, stealth)
 	rPortal := mapPortalInfo(portalInfo, wifi)
 	rPortal.Diagnosis = buildDiagnosis(status, probes, portalInfo, bpConfig)
-	rProbes := mapReportProbes(probes)
+	return emitDiagnosis(format, rPortal, mapReportProbes(probes))
+}
 
+func emitDiagnosis(format string, rPortal report.PortalInfo, rProbes report.ProbeResults) error {
 	switch format {
 	case "terminal":
 		report.PrintTerminal(rPortal, rProbes, nil)

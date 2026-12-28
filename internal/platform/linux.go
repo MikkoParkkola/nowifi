@@ -210,7 +210,7 @@ func getWifiInfoIPAddr(iface string) *WifiInfo {
 	isUp := strings.Contains(out, "state UP")
 	if hasIP && isUp {
 		return &WifiInfo{
-			SSID:     "<unknown>",
+			SSID:     UnknownSSID,
 			Security: "unknown",
 			RSSI:     -99,
 		}
@@ -441,17 +441,13 @@ func RenewDHCP(iface string) error {
 		}
 	}
 
-	// Try nmcli: deactivate and reactivate the active connection.
+	// Try nmcli: deactivate and reactivate the connection on this interface.
 	if hasCmd("nmcli") {
-		out, err := run(ctx, "nmcli", "-t", "-f", "NAME", "con", "show", "--active")
-		if err == nil {
-			lines := strings.Split(strings.TrimSpace(out), "\n")
-			if len(lines) > 0 && lines[0] != "" {
-				connName := lines[0]
-				_ = exec.CommandContext(ctx, "nmcli", "con", "down", connName).Run()
-				if err := exec.CommandContext(ctx, "nmcli", "con", "up", connName).Run(); err == nil {
-					return nil
-				}
+		out, err := run(ctx, "nmcli", "-g", "GENERAL.CON-UUID", "device", "show", iface)
+		if connID := strings.TrimSpace(out); err == nil && connID != "" {
+			_ = exec.CommandContext(ctx, "nmcli", "con", "down", "uuid", connID).Run()
+			if err := exec.CommandContext(ctx, "nmcli", "con", "up", "uuid", connID).Run(); err == nil {
+				return nil
 			}
 		}
 	}

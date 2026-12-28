@@ -183,3 +183,32 @@ func validProxyHost(host string) bool {
 
 // RedactedSSID is reported when the operating system hides the network name.
 const RedactedSSID = "<redacted>"
+
+// UnknownSSID is reported when no Wi-Fi network name could be read.
+const UnknownSSID = "<unknown>"
+
+// NetworkName returns the SSID, or "" when it is hidden or unknown.
+func (w *WifiInfo) NetworkName() string {
+	if w == nil || w.SSID == RedactedSSID || w.SSID == UnknownSSID {
+		return ""
+	}
+	return w.SSID
+}
+
+// InterfaceConnected reports whether iface is up and has a usable address.
+func InterfaceConnected(name string) bool {
+	ifc, err := net.InterfaceByName(name)
+	if err != nil || ifc.Flags&net.FlagUp == 0 {
+		return false
+	}
+	addrs, err := ifc.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && !n.IP.IsLinkLocalUnicast() {
+			return true
+		}
+	}
+	return false
+}

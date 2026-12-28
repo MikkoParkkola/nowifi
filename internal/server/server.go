@@ -90,7 +90,7 @@ func configFile() string {
 }
 
 func ensureDir() {
-	_ = os.MkdirAll(nowifiDir(), 0o755)
+	_ = os.MkdirAll(nowifiDir(), 0o700)
 }
 
 // SaveServer saves server info to ~/.nowifi/servers.json.
@@ -786,7 +786,24 @@ func waitForHetznerIP(token, serverID string, timeout time.Duration) (string, er
 // Delegates to the provider registry; adding a new provider requires
 // only a new provider_*.go file with an init() — no edits here.
 func DestroyServer(info *Info, apiToken string) error {
-	return DestroyViaRegistry(context.Background(), info, apiToken)
+	if err := DestroyViaRegistry(context.Background(), info, apiToken); err != nil {
+		return err
+	}
+	forgetServer(info.URL)
+	return nil
+}
+
+// forgetServer removes a destroyed server's address from the saved config.
+func forgetServer(serverURL string) {
+	if serverURL == "" {
+		return
+	}
+	cfg := LoadConfig()
+	for _, key := range []string{"tunnel_server", "cf_workers", "cf_workers_url"} {
+		if cfg[key] == serverURL {
+			_ = persistConfigValue(key, "")
+		}
+	}
 }
 
 func destroyDigitalOcean(token, dropletID string) error {

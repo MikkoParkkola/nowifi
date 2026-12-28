@@ -4,24 +4,33 @@
 // Package ui provides an embedded web dashboard and system tray for nowifi.
 //
 // The web dashboard uses Go's embed package to bundle a single-page HTML
-// application that polls /api/state via htmx for real-time updates. It
-// binds to 127.0.0.1 only for security.
+// application that polls /api/state for real-time updates. It binds to
+// 127.0.0.1 only and accepts actions only from its own page.
 //
 // Background goroutines (check, diagnose, probe) update the shared
 // State struct, which the dashboard renders via JSON polling.
 package ui
 
 import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/MikkoParkkola/nowifi/internal/detect"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/probe"
+	"github.com/MikkoParkkola/nowifi/internal/report"
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
 )
 
@@ -32,10 +41,11 @@ var staticFiles embed.FS
 type State struct {
 	mu sync.RWMutex
 
-	Status  string `json:"status"` // idle, probing, captive, diagnosing, active, error
+	Status  string `json:"status"` // idle, checking, probing, diagnosing, error
 	Message string `json:"message"`
 
 	// WiFi info.
+	Interface   string `json:"interface"`
 	SSID        string `json:"ssid"`
 	BSSID       string `json:"bssid"`
 	Channel     string `json:"channel"`
@@ -55,11 +65,8 @@ type State struct {
 	// Bypass method feasibility (from diagnose).
 	Methods []MethodState `json:"methods"`
 
-	// Bypass attempt results (from audit).
-	Bypasses []BypassState `json:"bypasses"`
-
-	// Active tunnel info.
-	ActiveTunnel *TunnelState `json:"active_tunnel"`
+	// Servers configured for nowifi.
+	Servers []ServerState `json:"servers"`
 
 	// Log lines.
 	Log []string `json:"log"`
@@ -72,11 +79,40 @@ type PortalState struct {
 	Vendor      string   `json:"vendor"`
 	AuthMethods []string `json:"auth_methods"`
 	PortalURL   string   `json:"portal_url"`
+	Connection  string   `json:"connection"`
+	Summary     string   `json:"summary"`
+}
+
+// ServerState is a configured server shown without credentials.
+type ServerState struct {
+	Name string `json:"name"`
+	Host string `json:"host"`
+}
+
+// Options connects the dashboard to the CLI's configuration and diagnosis.
+type Options struct {
+	// TunnelHost is the configured tunnel server to probe.
+	TunnelHost string
+	Servers    []ServerState
+	// Describe explains the connection state.
+	Describe func(*detect.PortalInfo) (state, summary string)
+	// Signals adds configured-server facts to the feasibility assessment.
+	Signals func(*probe.ProbeResults, *detect.PortalInfo) techniques.BypassTechniqueSignals
+}
+
+var options Options
+
+// Configure sets the dashboard's integration with the CLI. Call it before Serve.
+func Configure(o Options) {
+	options = o
+	state.mu.Lock()
+	state.Servers = o.Servers
+	state.mu.Unlock()
 }
 
 // ProbeStatus holds the status and detail for a single protocol probe.
 type ProbeStatus struct {
-	Status  string `json:"status"` // pending, running, open, closed
+	Status  string `json:"status"` // pending, running, open, closed, skipped
 	Details string `json:"details"`
 }
 
@@ -88,20 +124,7 @@ type MethodState struct {
 	Confidence string `json:"confidence"` // HIGH, MEDIUM, LOW
 	Reason     string `json:"reason"`
 	Risk       string `json:"risk"`
-}
-
-// BypassState holds the result of a bypass attempt.
-type BypassState struct {
-	Method   string `json:"method"`
-	Success  bool   `json:"success"`
-	Severity string `json:"severity"`
-	Details  string `json:"details"`
-}
-
-// TunnelState holds info about the active tunnel.
-type TunnelState struct {
-	Method string `json:"method"`
-	Port   int    `json:"port"`
+	Labels     string `json:"labels,omitempty"`
 }
 
 // ProbeNames defines the display order and labels for probes.
@@ -126,11 +149,6 @@ var state = &State{
 	Status: "idle",
 	Probes: make(map[string]ProbeStatus),
 	RSSI:   -99,
-}
-
-// GetState returns a pointer to the global state for external updates.
-func GetState() *State {
-	return state
 }
 
 // AppendLog adds a timestamped message to the log.
@@ -169,48 +187,86 @@ func iface() string {
 
 // Serve starts the web dashboard on the given port, bound to 127.0.0.1.
 func Serve(port int) error {
-	mux := http.NewServeMux()
+	ln, err := Listen(port)
+	if err != nil {
+		return err
+	}
+	return ServeListener(ln)
+}
 
-	// Serve embedded static files.
-	mux.Handle("/static/", http.FileServer(http.FS(staticFiles)))
+// Listen opens the dashboard's loopback listener.
+func Listen(port int) (net.Listener, error) {
+	var lc net.ListenConfig
+	return lc.Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", port))
+}
 
-	// Main page.
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
-		data, err := staticFiles.ReadFile("static/index.html")
-		if err != nil {
-			http.Error(w, "index.html not found", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if _, err := w.Write(data); err != nil {
-			return
-		}
-	})
-
-	// JSON state endpoint for htmx polling.
-	mux.HandleFunc("/api/state", handleState)
-
-	// Action endpoints.
-	mux.HandleFunc("/api/check", handleCheck)
-	mux.HandleFunc("/api/diagnose", handleDiagnose)
-	mux.HandleFunc("/api/probe", handleProbe)
-	mux.HandleFunc("/api/clear", handleClear)
-
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	fmt.Printf("Dashboard: http://%s\n", addr)
+// ServeListener runs the dashboard on ln and checks the connection once.
+func ServeListener(ln net.Listener) error {
+	fmt.Printf("Dashboard: http://%s\n", ln.Addr())
+	begin("checking", runCheckBackground)
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
+		Handler:           newHandler(ln.Addr().(*net.TCPAddr).Port),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       30 * time.Second,
 	}
-	return srv.ListenAndServe()
+	return srv.Serve(ln)
+}
+
+const dashboardHeader = "X-Nowifi-Token"
+
+// newHandler builds the dashboard routes. Only requests addressed to this
+// loopback listener are served, and actions need the token embedded in the
+// dashboard page.
+func newHandler(port int) http.Handler {
+	buf := make([]byte, 16)
+	_, _ = rand.Read(buf)
+	token := hex.EncodeToString(buf)
+	page, _ := staticFiles.ReadFile("static/index.html")
+	page = bytes.Replace(page, []byte("__NOWIFI_TOKEN__"), []byte(token), 1)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(page)
+	})
+	mux.HandleFunc("/api/state", handleState)
+	mux.HandleFunc("/api/check", action("checking", runCheckBackground))
+	mux.HandleFunc("/api/diagnose", action("diagnosing", runDiagnoseBackground))
+	mux.HandleFunc("/api/probe", action("probing", runProbeBackground))
+	mux.HandleFunc("/api/clear", handleClear)
+
+	p := strconv.Itoa(port)
+	hosts := map[string]bool{"127.0.0.1:" + p: true, "localhost:" + p: true}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		if !hosts[r.Host] {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+				http.Error(w, "forbidden origin", http.StatusForbidden)
+				return
+			}
+			if r.Method != http.MethodGet && subtle.ConstantTimeCompare([]byte(r.Header.Get(dashboardHeader)), []byte(token)) != 1 {
+				http.Error(w, "missing dashboard token", http.StatusForbidden)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func handleState(w http.ResponseWriter, r *http.Request) {
@@ -222,61 +278,32 @@ func handleState(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func handleCheck(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST required", http.StatusMethodNotAllowed)
-		return
+func action(status string, task func()) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		if !begin(status, task) {
+			http.Error(w, "busy", http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		fmt.Fprint(w, `{"ok":true}`)
 	}
-	state.mu.Lock()
-	if state.Status != "idle" && state.Status != "error" {
-		state.mu.Unlock()
-		http.Error(w, "busy", http.StatusConflict)
-		return
-	}
-	state.Status = "probing"
-	state.mu.Unlock()
-
-	go runCheckBackground()
-	w.WriteHeader(http.StatusAccepted)
-	fmt.Fprint(w, `{"ok":true}`)
 }
 
-func handleDiagnose(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST required", http.StatusMethodNotAllowed)
-		return
-	}
+// begin starts task in the background unless another task is running.
+func begin(status string, task func()) bool {
 	state.mu.Lock()
 	if state.Status != "idle" && state.Status != "error" {
 		state.mu.Unlock()
-		http.Error(w, "busy", http.StatusConflict)
-		return
+		return false
 	}
-	state.Status = "diagnosing"
+	state.Status = status
 	state.mu.Unlock()
-
-	go runDiagnoseBackground()
-	w.WriteHeader(http.StatusAccepted)
-	fmt.Fprint(w, `{"ok":true}`)
-}
-
-func handleProbe(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST required", http.StatusMethodNotAllowed)
-		return
-	}
-	state.mu.Lock()
-	if state.Status != "idle" && state.Status != "error" {
-		state.mu.Unlock()
-		http.Error(w, "busy", http.StatusConflict)
-		return
-	}
-	state.Status = "probing"
-	state.mu.Unlock()
-
-	go runProbeBackground()
-	w.WriteHeader(http.StatusAccepted)
-	fmt.Fprint(w, `{"ok":true}`)
+	go task()
+	return true
 }
 
 func handleClear(w http.ResponseWriter, r *http.Request) {
@@ -295,25 +322,43 @@ func handleClear(w http.ResponseWriter, r *http.Request) {
 // Background tasks.
 
 func gatherWifiInfo() {
-	wifi, err := platform.GetWifiInfo(iface())
+	name := iface()
+	state.mu.Lock()
+	state.Interface = name
+	state.mu.Unlock()
+	wifi, err := platform.GetWifiInfo(name)
 	if err == nil && wifi != nil {
+		ssid := wifi.SSID
+		if ssid == platform.UnknownSSID {
+			ssid = "unknown"
+		}
+		if ssid == platform.RedactedSSID {
+			ssid = "hidden by macOS"
+			if wifi.NameHint != "" {
+				ssid += " (possibly " + wifi.NameHint + ")"
+			}
+		}
 		state.mu.Lock()
-		state.SSID = wifi.SSID
+		state.SSID = ssid
 		state.BSSID = wifi.BSSID
 		state.Channel = wifi.Channel
 		state.RSSI = wifi.RSSI
 		state.mu.Unlock()
-		AppendLog(fmt.Sprintf("WiFi: %s (RSSI: %d dBm)", wifi.SSID, wifi.RSSI))
+		AppendLog(fmt.Sprintf("WiFi: %s (RSSI: %d dBm)", ssid, wifi.RSSI))
 	} else {
+		state.mu.Lock()
+		state.SSID, state.BSSID, state.Channel, state.RSSI = "", "", "", -99
+		state.mu.Unlock()
 		AppendLog("WiFi: not connected")
 	}
 
-	gw, err := platform.GetGateway(iface())
-	if err == nil {
-		state.mu.Lock()
-		state.Gateway = gw
-		state.mu.Unlock()
+	gw, err := platform.GetGateway(name)
+	if err != nil {
+		gw = ""
 	}
+	state.mu.Lock()
+	state.Gateway = gw
+	state.mu.Unlock()
 	AppendLog(fmt.Sprintf("Gateway: %s", gw))
 
 	mac, err := platform.GetCurrentMAC(iface())
@@ -325,6 +370,37 @@ func gatherWifiInfo() {
 		}
 		state.mu.Unlock()
 	}
+}
+
+func checkPortal() *detect.PortalInfo {
+	AppendLog("Checking the connection...")
+	portal := detect.DetectPortal(iface())
+	if portal == nil {
+		return nil
+	}
+	ps := &PortalState{
+		IsCaptive:   portal.IsCaptive,
+		Type:        report.PortalTypeLabel(string(portal.Type)),
+		Vendor:      portal.Vendor,
+		AuthMethods: portal.AuthMethods,
+		PortalURL:   portal.PortalURL,
+		Connection:  "online",
+		Summary:     "No captive portal detected",
+	}
+	if portal.IsCaptive {
+		ps.Connection, ps.Summary = "login_required", "Captive portal detected"
+	}
+	if options.Describe != nil {
+		ps.Connection, ps.Summary = options.Describe(portal)
+	}
+	if ps.Connection == "offline" {
+		ps.IsCaptive, ps.Type = false, ""
+	}
+	state.mu.Lock()
+	state.Portal = ps
+	state.mu.Unlock()
+	AppendLog("Connection: " + ps.Summary)
+	return portal
 }
 
 func setProbeStatus(key, status, details string) {
@@ -345,25 +421,7 @@ func runProbeBackground() {
 
 	gatherWifiInfo()
 
-	// Detect portal.
-	AppendLog("Detecting portal...")
-	portal := detect.DetectPortal(iface())
-	if portal != nil {
-		state.mu.Lock()
-		state.Portal = &PortalState{
-			IsCaptive:   portal.IsCaptive,
-			Type:        string(portal.Type),
-			Vendor:      portal.Vendor,
-			AuthMethods: portal.AuthMethods,
-			PortalURL:   portal.PortalURL,
-		}
-		state.mu.Unlock()
-		if portal.IsCaptive {
-			AppendLog(fmt.Sprintf("Portal: CAPTIVE (%s)", portal.Type))
-		} else {
-			AppendLog("Portal: No captive portal detected")
-		}
-	}
+	checkPortal()
 
 	// Initialize all probes as pending.
 	for _, p := range ProbeNames {
@@ -379,11 +437,13 @@ func runProbeBackground() {
 	AppendLog("Probe complete.")
 }
 
-func runProbesIncremental() {
+func runProbesIncremental() *probe.ProbeResults {
+	results := &probe.ProbeResults{}
 	// DNS
 	setProbeStatus("dns", "running", "")
 	AppendLog("Probing DNS...")
 	dns := probe.ProbeDNS(false)
+	results.DNS = dns
 	s := "closed"
 	if dns.IsOpen {
 		s = "open"
@@ -395,6 +455,7 @@ func runProbesIncremental() {
 	setProbeStatus("icmp", "running", "")
 	AppendLog("Probing ICMP...")
 	icmp := probe.ProbeICMP(false)
+	results.ICMP = icmp
 	s = "closed"
 	if icmp.IsOpen {
 		s = "open"
@@ -406,6 +467,7 @@ func runProbesIncremental() {
 	setProbeStatus("ipv6", "running", "")
 	AppendLog("Probing IPv6...")
 	ipv6 := probe.ProbeIPv6(iface())
+	results.IPv6 = ipv6
 	s = "closed"
 	if ipv6.IsOpen {
 		s = "open"
@@ -417,6 +479,7 @@ func runProbesIncremental() {
 	setProbeStatus("cloudflare", "running", "")
 	AppendLog("Probing HTTPS (Cloudflare)...")
 	cf := probe.ProbeHTTPS("https://1.1.1.1", "Cloudflare")
+	results.Cloudflare = cf
 	s = "closed"
 	if cf.IsOpen {
 		s = "open"
@@ -428,6 +491,7 @@ func runProbesIncremental() {
 	setProbeStatus("quic", "running", "")
 	AppendLog("Probing QUIC...")
 	quic := probe.ProbeQUIC("1.1.1.1", false)
+	results.QUIC = quic
 	s = "closed"
 	if quic.IsOpen {
 		s = "open"
@@ -439,6 +503,7 @@ func runProbesIncremental() {
 	setProbeStatus("ntp", "running", "")
 	AppendLog("Probing NTP...")
 	ntp := probe.ProbeNTP(false)
+	results.NTP = ntp
 	s = "closed"
 	if ntp.IsOpen {
 		s = "open"
@@ -450,6 +515,7 @@ func runProbesIncremental() {
 	setProbeStatus("doh", "running", "")
 	AppendLog("Probing DoH...")
 	doh := probe.ProbeDoH(false)
+	results.DoH = doh
 	s = "closed"
 	if doh.IsOpen {
 		s = "open"
@@ -461,6 +527,7 @@ func runProbesIncremental() {
 	setProbeStatus("whitelists", "running", "")
 	AppendLog("Probing whitelist domains...")
 	wl := probe.ProbeWhitelists(false)
+	results.Whitelists = wl
 	openCount := 0
 	for _, w := range wl {
 		if w.IsOpen {
@@ -478,6 +545,7 @@ func runProbesIncremental() {
 	setProbeStatus("ports", "running", "")
 	AppendLog("Probing outbound ports...")
 	ports := probe.ProbePorts("1.1.1.1", false)
+	results.OpenPorts = ports
 	openPorts := 0
 	exactOpenPorts := make(map[int]bool)
 	for _, p := range ports {
@@ -496,10 +564,28 @@ func runProbesIncremental() {
 	setProbeStatus("ports", s, fmt.Sprintf("%d open", openPorts))
 	AppendLog(fmt.Sprintf("  Ports: %d open", openPorts))
 
-	// Tunnel server (not configured in dashboard mode).
-	setProbeStatus("tunnel_server", "closed", "No tunnel server configured")
+	if host := options.TunnelHost; host != "" {
+		setProbeStatus("tunnel_server", "running", "")
+		AppendLog("Probing tunnel server " + host + "...")
+		results.TunnelServerPorts = probe.ProbeTunnelServer(host, false)
+		n := 0
+		for _, p := range results.TunnelServerPorts {
+			if p.IsOpen {
+				n++
+			}
+		}
+		s = "closed"
+		if n > 0 {
+			s = "open"
+		}
+		setProbeStatus("tunnel_server", s, fmt.Sprintf("%s: %d ports open", host, n))
+		AppendLog(fmt.Sprintf("  Tunnel server: %d ports open", n))
+	} else {
+		setProbeStatus("tunnel_server", "skipped", "No tunnel server configured")
+	}
 
 	AppendLog("All probes complete.")
+	return results
 }
 
 func runDiagnoseBackground() {
@@ -514,35 +600,22 @@ func runDiagnoseBackground() {
 
 	gatherWifiInfo()
 
-	// Detect portal.
-	AppendLog("Detecting portal...")
-	portal := detect.DetectPortal(iface())
-	if portal != nil {
-		state.mu.Lock()
-		state.Portal = &PortalState{
-			IsCaptive:   portal.IsCaptive,
-			Type:        string(portal.Type),
-			Vendor:      portal.Vendor,
-			AuthMethods: portal.AuthMethods,
-			PortalURL:   portal.PortalURL,
-		}
-		state.mu.Unlock()
-		if portal.IsCaptive {
-			AppendLog(fmt.Sprintf("Portal: CAPTIVE (%s)", portal.Type))
-		} else {
-			AppendLog("Portal: No captive portal detected")
-		}
-	}
+	portal := checkPortal()
 
 	// Initialize and run probes.
 	for _, p := range ProbeNames {
 		setProbeStatus(p.Key, "pending", "")
 	}
-	runProbesIncremental()
+	results := runProbesIncremental()
 
 	// Assess bypass methods (read-only).
 	AppendLog("Assessing bypass methods (read-only)...")
-	methods := assessMethods()
+	var methods []MethodState
+	if options.Signals != nil && portal != nil {
+		methods = methodStates(options.Signals(results, portal))
+	} else {
+		methods = assessMethods()
+	}
 	state.mu.Lock()
 	state.Methods = methods
 	state.mu.Unlock()
@@ -572,23 +645,8 @@ func runCheckBackground() {
 	}()
 
 	gatherWifiInfo()
-	AppendLog("Checking for a captive portal...")
-	portal := detect.DetectPortal(iface())
-	if portal != nil {
-		state.mu.Lock()
-		state.Portal = &PortalState{
-			IsCaptive:   portal.IsCaptive,
-			Type:        string(portal.Type),
-			Vendor:      portal.Vendor,
-			AuthMethods: portal.AuthMethods,
-			PortalURL:   portal.PortalURL,
-		}
-		state.mu.Unlock()
-		if portal.IsCaptive {
-			AppendLog(fmt.Sprintf("Portal: CAPTIVE (%s). The dashboard is read-only; run `sudo nowifi` in a terminal to act.", portal.Type))
-		} else {
-			AppendLog("Portal: No captive portal detected")
-		}
+	if portal := checkPortal(); portal != nil && portal.IsCaptive && !portal.Offline {
+		AppendLog("The dashboard is read-only; run `sudo nowifi` in a terminal to act.")
 	}
 
 	state.mu.Lock()
@@ -608,8 +666,6 @@ func clearResults() bool {
 	state.Portal = nil
 	state.Probes = make(map[string]ProbeStatus)
 	state.Methods = nil
-	state.Bypasses = nil
-	state.ActiveTunnel = nil
 	state.OpenPorts = nil
 	state.Message = ""
 	state.mu.Unlock()
@@ -631,7 +687,7 @@ func assessMethods() []MethodState {
 		return ok && p.Status == "open"
 	}
 
-	assessments := techniques.AssessBypassTechniques(techniques.BypassTechniqueSignals{
+	return methodStates(techniques.BypassTechniqueSignals{
 		PortalDetected:     portal != nil && portal.IsCaptive,
 		IPv6Open:           isOpen("ipv6"),
 		DNSOpen:            isOpen("dns"),
@@ -644,6 +700,10 @@ func assessMethods() []MethodState {
 		HTTP443Open:        openPorts != nil && openPorts[443],
 		HTTP8080Open:       openPorts != nil && openPorts[8080],
 	})
+}
+
+func methodStates(signals techniques.BypassTechniqueSignals) []MethodState {
+	assessments := techniques.AssessBypassTechniques(signals)
 
 	methods := make([]MethodState, len(assessments))
 	for i, assessment := range assessments {
@@ -654,6 +714,7 @@ func assessMethods() []MethodState {
 			Confidence: assessment.Confidence,
 			Reason:     assessment.Reason,
 			Risk:       assessment.Risk,
+			Labels:     strings.Join(techniques.Labels(assessment.BypassTechniqueInfo), ", "),
 		}
 	}
 
@@ -665,4 +726,29 @@ func statusLabel(isOpen bool) string {
 		return "OPEN"
 	}
 	return "CLOSED"
+}
+
+// trayStatus describes the dashboard state for the menu bar.
+func trayStatus() (title, line string, busy bool) {
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	switch state.Status {
+	case "checking", "probing", "diagnosing":
+		return "NW …", "Working: " + state.Status, true
+	case "error":
+		return "NW !", "The last check failed. Open the dashboard for details.", false
+	}
+	if state.Portal == nil {
+		return "NW", "Connection not checked", false
+	}
+	switch state.Portal.Connection {
+	case "online":
+		return "NW ✓", "Online", false
+	case "offline":
+		return "NW ×", "Offline", false
+	case "blocked":
+		return "NW !", "Internet traffic is blocked", false
+	default:
+		return "NW !", "Login required", false
+	}
 }

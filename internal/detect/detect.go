@@ -50,9 +50,13 @@ type PortalInfo struct {
 	Gateway     string     `json:"gateway,omitempty"`
 	// NoResponse is true when no connectivity check got any answer.
 	NoResponse bool `json:"no_response,omitempty"`
+	// Offline is true when nothing answered and the interface has no
+	// working network connection.
+	Offline bool `json:"offline,omitempty"`
 }
 
 var gatewayFor = platform.GetGateway
+var interfaceConnected = platform.InterfaceConnected
 
 // canary is an OS-level connectivity-check URL and its expected response.
 type canary struct {
@@ -283,6 +287,7 @@ func DetectPortal(iface string) *PortalInfo {
 		} else {
 			info.Type = PortalFirewall
 			info.NoResponse = successes == 0
+			info.Offline = info.NoResponse && (info.Gateway == "" || !interfaceConnected(iface))
 		}
 	}
 
