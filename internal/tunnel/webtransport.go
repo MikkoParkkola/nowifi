@@ -63,7 +63,7 @@ func StartWebTransportTunnel(serverURL string, localPort int, timeout time.Durat
 	}
 	applyPin(tlsConf, serverURL)
 
-	d := &webtransport.Dialer{
+	d := &webtransport.Transport{
 		TLSClientConfig: tlsConf,
 		QUICConfig: &quic.Config{
 			EnableDatagrams: true,

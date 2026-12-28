@@ -28,6 +28,10 @@ The macOS dashboard includes a fixed privileged helper for scanning, joining, pa
 
 `nowifi preflight` reports missing tools, privileges, endpoints, and monitor-mode limitations without making network requests. Runtime does not download tools, password lists, frontend assets, or configuration.
 
+## Dependency updates
+
+Direct Go UI and networking dependencies were updated before release. WebTransport now uses the v0.14 transport API, and the complete test suite and all four release builds pass with the upgraded modules.
+
 ## Private diagnostics
 
 Unsuccessful attempts can create local forensic packages. Preview sanitized contents, export or delete reports, and submit only after connectivity and explicit approval.
