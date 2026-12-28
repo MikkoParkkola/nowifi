@@ -178,8 +178,8 @@ func init() {
 		cmds      []*cobra.Command
 	}{
 		{"assess", "Assess a network:", []*cobra.Command{diagnoseCmd, scanCmd, scoreCmd, reconCmd, forensicsCmd}},
-		{"connect", "Connect and recover:", []*cobra.Command{watchCmd, resetCmd, crackCmd, historyCmd, reportCmd}},
-		{"setup", "Set up:", []*cobra.Command{setupCmd, preflightCmd, privilegeCmd, doctorCmd, toolsCmd, configCmd, serverCmd, techniquesCmd}},
+		{"connect", "Connect and recover:", []*cobra.Command{statusCmd, watchCmd, resetCmd, portalCmd, crackCmd, historyCmd, reportCmd}},
+		{"setup", "Set up:", []*cobra.Command{setupCmd, updateCmd, preflightCmd, privilegeCmd, doctorCmd, toolsCmd, configCmd, serverCmd, techniquesCmd}},
 		{"other", "Other:", []*cobra.Command{uiCmd, menubarCmd, telemetryCmd, ecosystemCmd}},
 	}
 	for _, g := range groups {

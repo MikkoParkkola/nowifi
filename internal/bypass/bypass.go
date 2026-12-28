@@ -807,10 +807,23 @@ func baseAutopilotPriority(id techniques.ID, config *Config) int {
 	}
 }
 
+// maxRankingsBonus caps the community-rankings priority bonus. The base
+// autopilot priority moves in bands 10 wide, so a bonus of 9 can never, on
+// its own, promote a technique past a full band — community data only
+// nudges ordering within the range local factors set. A single remembered
+// history outcome contributes up to 100 (diminishing with age), far more
+// than 9, so local experience always dominates the community prior.
+const maxRankingsBonus = 9
+
 func autopilotPriority(id techniques.ID, config *Config) int {
 	priority := baseAutopilotPriority(id, config)
 	if config != nil {
 		priority -= history.Score(config.NetworkKey, string(id))
+		if config.Rankings != nil {
+			if rate, ok := config.Rankings.WinRates[string(id)]; ok && rate > 0 {
+				priority -= int(maxRankingsBonus * rate)
+			}
+		}
 	}
 	return priority
 }
@@ -818,6 +831,13 @@ func autopilotPriority(id techniques.ID, config *Config) int {
 func selectAutopilotRunners(runners []techniqueRunner, config *Config, probes *ProbeResults) []techniqueRunner {
 	if config == nil || !config.Autopilot {
 		return runners
+	}
+	// Opt-in telemetry bias: fetch once per run, never more than 2s, and
+	// silently continue without it on any failure.
+	if config.Rankings == nil {
+		if r, ok := telemetry.FetchRankings(context.Background()); ok {
+			config.Rankings = &r
+		}
 	}
 	selected := make([]techniqueRunner, 0, len(runners))
 	for _, runner := range runners {

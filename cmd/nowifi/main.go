@@ -4,9 +4,12 @@
 package main
 
 import (
+	"context"
 	"runtime/debug"
+	"strings"
 
 	"github.com/MikkoParkkola/nowifi/internal/cli"
+	"github.com/MikkoParkkola/nowifi/internal/heartbeat"
 )
 
 // version is set via -ldflags at build time (`make build`). `go install`
@@ -16,7 +19,12 @@ import (
 var version = "dev"
 
 func main() {
-	cli.SetVersion(resolveVersion())
+	version := resolveVersion()
+	cli.SetVersion(version)
+	// Daily anonymous heartbeat (released builds only; failure-open, opt-out
+	// via DO_NOT_TRACK/NO_TELEMETRY/NOWIFI_NO_TELEMETRY). A released build
+	// also reports which techniques ran and succeeded, as counts.
+	heartbeat.Heartbeat(context.Background(), version)
 	cli.Execute()
 }
 
@@ -26,7 +34,9 @@ func resolveVersion() string {
 	}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		if v := info.Main.Version; v != "" && v != "(devel)" {
-			return v
+			// The module pseudo-version keeps its "v" prefix, but every
+			// consumer (banners, `nowifi --version`, heartbeat) adds its own.
+			return strings.TrimPrefix(v, "v")
 		}
 	}
 	return version

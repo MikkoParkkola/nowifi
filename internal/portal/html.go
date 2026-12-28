@@ -203,7 +203,7 @@ func parseForm(body, baseURL string) (string, []formField) {
 	return page.forms[0].action, page.forms[0].fields
 }
 
-func unsupportedPortal(page portalPage) (string, string) {
+func unsupportedPortal(page portalPage, options Options) (string, string) {
 	fields := page.text
 	for _, form := range page.forms {
 		for _, field := range form.fields {
@@ -222,10 +222,12 @@ func unsupportedPortal(page portalPage) (string, string) {
 	case roomCodeRE.MatchString(fields):
 		return "room_number", "portal requires a room number or access code; manual completion required"
 	}
-	for _, form := range page.forms {
-		for _, field := range form.fields {
-			if isCredentialField(field) && !isEmailField(field) {
-				return "manual", "portal requires credentials or other user-specific fields; manual completion required"
+	if options.Username == "" {
+		for _, form := range page.forms {
+			for _, field := range form.fields {
+				if isCredentialField(field) && !isEmailField(field) {
+					return "manual", "portal requires credentials or other user-specific fields; manual completion required"
+				}
 			}
 		}
 	}
@@ -237,6 +239,12 @@ func isEmailField(field formField) bool {
 		return true
 	}
 	return field.Type == "text" && emailFieldRE.MatchString(strings.ToLower(field.Name))
+}
+
+// isUsernameField reports whether a text field names a login or account name
+// (as opposed to a room number, access code, or another user-specific value).
+func isUsernameField(field formField) bool {
+	return field.Type == "text" && usernameFieldRE.MatchString(strings.ToLower(field.Name))
 }
 
 func isCredentialField(field formField) bool {
@@ -254,6 +262,7 @@ type portalCandidate struct {
 	link       *portalLink
 	data       url.Values
 	emailNames []string
+	emailValue string
 }
 
 func portalCandidates(page portalPage, options Options) ([]portalCandidate, []string) {
@@ -332,7 +341,21 @@ func prepareForm(form *portalForm, options Options) (portalCandidate, bool, stri
 		case field.Type == "submit" || field.Type == "image" || field.Type == "button":
 			// The sole submit control is included below, like a browser click.
 		case isCredentialField(field):
-			return portalCandidate{}, false, "portal requires credentials or other user-specific fields"
+			if options.Username == "" {
+				return portalCandidate{}, false, "portal requires credentials or other user-specific fields"
+			}
+			switch {
+			case field.Type == "password":
+				if options.Password == "" {
+					return portalCandidate{}, false, "portal requires a password"
+				}
+				candidate.data.Add(field.Name, options.Password)
+			case isUsernameField(field):
+				candidate.data.Add(field.Name, options.Username)
+			default:
+				return portalCandidate{}, false, "portal requires credentials or other user-specific fields"
+			}
+			candidate.kind = "credentials"
 		}
 	}
 	for _, field := range form.fields {
@@ -342,6 +365,13 @@ func prepareForm(form *portalForm, options Options) (portalCandidate, bool, stri
 	}
 
 	if len(candidate.emailNames) > 0 {
+		if options.Username != "" {
+			// The stored login is the user's own address, so no fabricated
+			// registration consent is needed.
+			candidate.emailValue = options.Username
+			candidate.kind = "credentials"
+			return candidate, true, ""
+		}
 		if !options.AutoRegister {
 			return portalCandidate{}, false, "email registration requires explicit registration consent"
 		}
@@ -366,7 +396,10 @@ func (candidate portalCandidate) execute(client *http.Client) (*portalResponse, 
 		return request(client, http.MethodGet, candidate.link.target, nil)
 	}
 	if len(candidate.emailNames) > 0 {
-		email := DisposableEmail()
+		email := candidate.emailValue
+		if email == "" {
+			email = DisposableEmail()
+		}
 		for _, name := range candidate.emailNames {
 			candidate.data.Set(name, email)
 		}

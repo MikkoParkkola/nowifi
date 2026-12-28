@@ -8,8 +8,11 @@ compatibility_date = "2026-04-17"
 binding = "TELEMETRY"
 dataset = "nowifi_events"
 
-# Optional: KV namespace for serving aggregated rankings back to clients.
+# KV namespace for serving aggregated rankings back to clients.
 # Create via: wrangler kv:namespace create RANKINGS
-# [[kv_namespaces]]
-# binding = "RANKINGS"
-# id = "<generated-kv-id>"
+[[kv_namespaces]]
+binding = "RANKINGS"
+id = "<generated-kv-id>"
+
+[triggers]
+crons = ["17 3 * * *"]

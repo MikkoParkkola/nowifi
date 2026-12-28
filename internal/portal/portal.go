@@ -28,15 +28,21 @@ const (
 // LoginResult describes the outcome of an auto-login attempt.
 type LoginResult struct {
 	Success bool   `json:"success"`
-	Method  string `json:"method"` // "click_through", "email", "free_link", "room_number", "social", "manual"
+	Method  string `json:"method"` // "click_through", "email", "free_link", "room_number", "social", "credentials", "manual"
 	Details string `json:"details"`
 }
 
 // Options controls which external side effects AutoLoginWithOptions may take.
 // The zero value is read-only: it never accepts terms or registers an address.
+// When Username is set, login forms are filled with the stored credentials:
+// password fields receive Password, user-name fields receive Username, and
+// email fields receive Username in place of a fabricated address. A portal
+// that needs a stored credential is no longer reported as unsupported.
 type Options struct {
 	AutoAcceptTerms bool
 	AutoRegister    bool
+	Username        string
+	Password        string
 }
 
 // AutoLogin inspects a portal without accepting terms or registering. Callers
@@ -92,7 +98,7 @@ func autoLogin(portalURL string, options Options, verify func() bool) (*LoginRes
 		if parseErr != nil {
 			return &LoginResult{Method: lastMethod, Details: "could not parse portal page"}, nil
 		}
-		if method, reason := unsupportedPortal(page); reason != "" {
+		if method, reason := unsupportedPortal(page, options); reason != "" {
 			if lastMethod != "manual" {
 				return &LoginResult{Method: lastMethod, Details: "connectivity check failed; " + reason}, nil
 			}

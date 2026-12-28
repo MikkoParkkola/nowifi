@@ -138,7 +138,8 @@ var systemTools = map[string]string{
 	"hcxpcapngtool":  "brew install hcxtools",
 	"aircrack-ng":    "brew install aircrack-ng",
 	"reaver":         "brew install reaver",
-	"ntpescape":      "https://github.com/evallen/ntpescape",
+	"bully":          "apt install bully  OR  build from https://github.com/kimocoder/bully",
+	"ntpescape":      "build from https://github.com/evallen/ntpescape: git clone https://github.com/evallen/ntpescape.git && cd ntpescape && make build",
 	"dnscrypt-proxy": "brew install dnscrypt-proxy",
 }
 

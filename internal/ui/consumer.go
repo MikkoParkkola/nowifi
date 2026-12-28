@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -92,11 +93,17 @@ var (
 	joinWiFiFn     = joinForConsumer
 	recoverWiFiFn  = recoverForConsumer
 	loadConfigFn   = config.Load
+	saveConfigFn   = config.Save
+	portalCheckFn  = checkPortal
+	probeSuiteFn   = runProbesIncremental
 	runBypassesFn  = bypass.RunBypasses
 	pendingCountFn = failreport.PendingCount
 	activeCleanup  io.Closer
 	activeTunnel   *tunnel.Handle
 )
+
+// configWriteMu serializes the dashboard's load-modify-save config writes.
+var configWriteMu sync.Mutex
 
 // urlUserinfoRE removes URL userinfo before any portal, endpoint, result, or
 // log text reaches the browser. Credentials must never be rendered or logged.
@@ -124,8 +131,103 @@ func newDashboardServer() (*dashboardServer, error) {
 	state.PendingForensics = pendingCountFn()
 	state.Preflight = preflight.Assess(dashboardInterface)
 	state.mu.Unlock()
+	refreshWizard()
 	refreshForensics()
 	return &dashboardServer{csrfToken: base64.RawURLEncoding.EncodeToString(tokenBytes)}, nil
+}
+
+// wizardFrom derives the wizard view from the persisted setup flag and the
+// current preflight privileges. The wizard stays active until setup_done is
+// saved; the stage is the first unfinished prerequisite.
+func wizardFrom(setupDone, privileged bool) WizardState {
+	w := WizardState{Active: !setupDone, Completed: setupDone}
+	switch {
+	case setupDone:
+		w.Stage = wizardStageDone
+	case !privileged:
+		w.Stage = wizardStagePrivilege
+	default:
+		w.Stage = wizardStageConsent
+	}
+	return w
+}
+
+// refreshWizard recomputes the wizard state from the saved config and the
+// current preflight report.
+func refreshWizard() {
+	cfg, err := loadConfigFn()
+	if err != nil || cfg == nil {
+		cfg = config.Defaults()
+	}
+	state.mu.Lock()
+	state.Wizard = wizardFrom(cfg.SetupDone, state.Preflight.Privileged)
+	state.mu.Unlock()
+}
+
+// setupRequest carries the guided-setup decision. Pointer booleans keep
+// absent fields distinct from an explicit false.
+type setupRequest struct {
+	Confirm         bool  `json:"confirm"`
+	Skip            bool  `json:"skip"`
+	AutoAcceptTerms *bool `json:"auto_accept_terms"`
+	AutoRegister    *bool `json:"auto_register"`
+	AllowDisruption *bool `json:"allow_disruption"`
+}
+
+// handleSetup saves the first-run consent decision (or skips it) and marks
+// setup done. This is the dashboard's only config-write path.
+func (s *dashboardServer) handleSetup(w http.ResponseWriter, r *http.Request) {
+	if !s.validMutation(w, r) {
+		return
+	}
+	var request setupRequest
+	if !decodeRequest(w, r, &request) {
+		return
+	}
+	if !request.Confirm {
+		http.Error(w, "explicit confirmation required", http.StatusBadRequest)
+		return
+	}
+	configWriteMu.Lock()
+	cfg, err := loadConfigFn()
+	if err != nil || cfg == nil {
+		cfg = config.Defaults()
+	}
+	if !request.Skip {
+		if request.AutoAcceptTerms != nil {
+			cfg.AutoAcceptTerms = *request.AutoAcceptTerms
+		}
+		if request.AutoRegister != nil {
+			cfg.AutoRegister = *request.AutoRegister
+		}
+		if request.AllowDisruption != nil {
+			cfg.AllowDisruption = *request.AllowDisruption
+		}
+	}
+	cfg.SetupDone = true
+	if err := saveConfigFn(cfg); err != nil {
+		configWriteMu.Unlock()
+		http.Error(w, "could not save setup", http.StatusInternalServerError)
+		return
+	}
+	configWriteMu.Unlock()
+	if !request.Skip {
+		state.mu.Lock()
+		state.Consent = ConsentState{
+			AutoAcceptTerms: cfg.AutoAcceptTerms,
+			AutoRegister:    cfg.AutoRegister,
+			AllowDisruption: cfg.AllowDisruption,
+		}
+		state.mu.Unlock()
+	}
+	if request.Skip {
+		AppendLog("Setup saved (skipped consent choices)")
+	} else {
+		AppendLog("Setup saved: consent choices recorded")
+	}
+	refreshWizard()
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, `{"ok":true}`)
 }
 
 func (s *dashboardServer) routes() http.Handler {
@@ -141,6 +243,7 @@ func (s *dashboardServer) routes() http.Handler {
 	mux.HandleFunc("/api/connect", s.handleConnect)
 	mux.HandleFunc("/api/recover", s.handleRecover)
 	mux.HandleFunc("/api/approval", s.handleApproval)
+	mux.HandleFunc("/api/setup", s.handleSetup)
 	mux.HandleFunc("/api/forensics/preview", s.handleForensicPreview)
 	mux.HandleFunc("/api/forensics/export", s.handleForensicExport)
 	mux.HandleFunc("/api/forensics/delete", s.handleForensicDelete)
@@ -247,7 +350,22 @@ func (s *dashboardServer) startAction(w http.ResponseWriter, r *http.Request, st
 }
 
 func (s *dashboardServer) handleAudit(w http.ResponseWriter, r *http.Request) {
-	s.startAction(w, r, "probing", true, runAuditBackground)
+	if !s.validMutation(w, r) {
+		return
+	}
+	var request struct {
+		Confirm   bool `json:"confirm"`
+		Autopilot bool `json:"autopilot"`
+	}
+	if !decodeRequest(w, r, &request) {
+		return
+	}
+	if !request.Confirm {
+		http.Error(w, "explicit confirmation required", http.StatusBadRequest)
+		return
+	}
+	autopilot := request.Autopilot
+	s.startAction(w, r, "probing", false, func() { runAuditBackground(autopilot) })
 }
 
 func (s *dashboardServer) handleDiagnose(w http.ResponseWriter, r *http.Request) {
@@ -591,7 +709,7 @@ func requestApproval(info techniques.BypassTechniqueInfo) bool {
 	return <-pending.decision
 }
 
-func dashboardBypassConfig(portalInfo *detect.PortalInfo, cfg *config.Config) *bypass.Config {
+func dashboardBypassConfig(portalInfo *detect.PortalInfo, cfg *config.Config, autopilot bool) *bypass.Config {
 	capportURL, _ := platform.GetCAPPORTURL(dashboardInterface)
 	dhcpRoutes, _ := platform.GetDHCPClasslessRoutes(dashboardInterface)
 	return &bypass.Config{
@@ -599,7 +717,7 @@ func dashboardBypassConfig(portalInfo *detect.PortalInfo, cfg *config.Config) *b
 		NetworkKey:      history.NetworkKey(state.SSID, state.BSSID, state.Gateway),
 		AutoAcceptTerms: cfg.AutoAcceptTerms, AutoRegister: cfg.AutoRegister,
 		AllowDisruption: cfg.AllowDisruption || cfg.AllowAffectsOthers, AllowAffectsOthers: cfg.AllowAffectsOthers || cfg.AllowDisruption,
-		Autopilot: true, ApprovalRequired: true, Approve: requestApproval,
+		Autopilot: true, ApprovalRequired: !autopilot, Approve: requestApproval,
 		SSHServer: cfg.SSHServer, UpstreamProxy: cfg.UpstreamProxy,
 		TunnelServer: cfg.TunnelServer, DNSDomain: cfg.DNSDomain, ICMPServer: cfg.ICMPServer,
 		QUICServer: cfg.QUICServer, NTPServer: cfg.NTPServer, VPNServer: cfg.VPNServer,

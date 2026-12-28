@@ -1,50 +1,45 @@
-# nowifi v0.17.0
+# nowifi v0.18.0
 
-## Consumer autopilot with informed control
+## First-run setup that finishes itself
 
-This release makes nowifi usable before and during a captive-network problem:
+This release shortens the distance between install and a working connection:
 
-- Probe once, reuse short-lived results, and rank feasible methods using local outcomes.
-- Explain side effects, detection risk, external infrastructure, and impact on other users before each active attempt.
-- Select a Wi-Fi network explicitly. Open networks require join confirmation; protected networks use passive capture and offline password auditing by default.
-- Resume saved captures with `nowifi crack --resume` without another radio capture.
-- Use SSH dynamic forwarding, upstream HTTP/SOCKS proxies, automatic portal completion, and additive OPNsense session sharing where supported.
+- The dashboard (`nowifi ui`) now runs a first-run wizard: macOS network permissions, consent, and endpoint setup in guided steps. The wizard runs only until setup is done; later visits open straight on the connect screen.
+- One **Connect me** button on the dashboard: it picks a network if none is joined, or runs the consented bypass directly.
+- `nowifi setup --wizard` runs the same guided setup from the terminal.
+- Preflight reports USB Wi-Fi adapters and says, in plain language, whether the attached adapter supports monitor mode before you buy or borrow anything else.
+- The embedded password list grew to 10,000 common passwords, so offline WPA auditing works without any download.
 
-## Reliability and safe operation
+## Stored portal logins and unattended recovery
 
-Network changes are journaled and restored on interruption or terminal close; `nowifi reset` replays leftover state after a crash. Internet success requires working application traffic. Built-in tunnel servers use credentials and pinned certificates, while disruptive techniques and active recovery require explicit consent.
+`nowifi portal login` verifies credentials against the live portal before storing them, and `nowifi watch` now re-authenticates captive-portal sessions automatically using the stored login for that network. Credentials are stored under `~/.nowifi/`, keyed by a one-way digest of the network. Passwords are never serialized to logs, and network names are never written to disk.
 
-## Offline preparation and macOS
+`nowifi status` answers the only question that matters when a network misbehaves: one of four states (`online`, `login_required`, `blocked`, `offline`) and the next command to run. It is read-only.
 
-Install while internet is available:
+## In-place updates and Homebrew
+
+`nowifi update` upgrades a running installation: it downloads the latest release, verifies the SHA-256 checksum and its Sigstore signature, and keeps the previous binary next to the new one. The same artifact is now installable as a Homebrew cask:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MikkoParkkola/nowifi/main/install.sh | bash
+brew install --cask MikkoParkkola/tap/nowifi
 ```
 
-The installer verifies the release archive, prepares supported third-party tools, and installs the native macOS app. Review the plan with `./install.sh --dry-run`. Use `--offline-bundle FILE` for a portable tool bundle and `--password-file FILE` for a local password list.
+## Daily heartbeat (default-on, separate from telemetry)
 
-The macOS dashboard includes a fixed privileged helper for scanning, joining, passive recovery, proxy settings, and cleanup. Administrator approval is requested during setup. No caller-supplied shell commands or password logging are used.
+Released builds send one anonymous heartbeat per day: an install id, install date, a shared machine id, the version, and the OS/architecture. The same send reports which techniques ran and succeeded over the past completed days, as counts only. This is separate from the opt-in community telemetry; it needs no setup, and released builds suppress it entirely under `NO_TELEMETRY`, `DO_NOT_TRACK`, or `NOWIFI_NO_TELEMETRY`. Dev builds, CI runs, and unset versions never send. State lives in `~/.nowifi/heartbeat/`; deleting that directory resets the install id.
 
-`nowifi preflight` reports missing tools, privileges, endpoints, and monitor-mode limitations without making network requests. Runtime does not download tools, password lists, frontend assets, or configuration.
+The receiver validates technique names against the set generated from this repository's technique registry, so a renamed or removed technique can never be counted.
 
-## Dependency updates
+## Menubar and fixes
 
-Direct Go UI and networking dependencies were updated before release. WebTransport now uses the v0.14 transport API, and the complete test suite and all four release builds pass with the upgraded modules.
-
-## Private diagnostics
-
-Unsuccessful attempts can create local forensic packages. Preview sanitized contents, export or delete reports, and submit only after connectivity and explicit approval.
+The macOS menubar app now opens its help menu correctly. Portal technique handling, dashboard state handling, and several race and error paths found during this round were fixed along the way.
 
 ## Verification
 
-- Full tests passed for bypass, portal, tunnels, cracking, platform, techniques, CLI, toolchain, probing, privileges, history, forensics, and UI.
-- Probe concurrency, SSH forwarding, and upstream proxy tests passed under the race detector.
-- `go vet ./...` passed. Native macOS and Linux amd64/arm64 builds passed.
-- macOS archives include `nowifi-helper`; checksum validation succeeded, and dashboard/installer dry runs made no network changes.
+- Focused test suites passed for heartbeat, history, CLI, bypass, portal, and cracking packages; the shared heartbeat receiver contract (`workers/heartbeat` in trvl) passes with 140 tests, including the 47 nowifi technique names.
+- `make docs` regenerated `docs/REFERENCE.md` against current command help; docs-consistency tests pass.
+- Linux and macOS builds passed on Go 1.26; lint parity (`golangci-lint` v2.11.4) is clean.
 
 ## Limits
 
-Compatible monitor-mode hardware and installed capture/cracking tools are prerequisites for password recovery. Built-in macOS Wi-Fi lacks the required monitor mode. Server-dependent methods also need advance configuration. Operator detection remains possible.
-
-Use only on networks you own or are authorized to assess.
+The heartbeat and usage report never include IP, MAC, SSID, portal URL, or any personal identifier; they cannot be traced back to a network. As before, password recovery needs monitor-mode hardware and installed tools (the 4 WPA techniques), and everything here applies only to networks you own or are authorized to assess.

@@ -20,7 +20,7 @@ func RunTray(dashboardPort int) {
 		systray.SetTitle("NW")
 		systray.SetTooltip("nowifi -- No WiFi? Now WiFi.")
 
-		mConnect := systray.AddMenuItem("Get connected", "Open the recommended next step")
+		mConnectNow := systray.AddMenuItem("Connect now", "One-click autopilot; opens network selection when no Wi-Fi is associated")
 		mDashboard := systray.AddMenuItem("Open nowifi", fmt.Sprintf("http://127.0.0.1:%d", dashboardPort))
 		systray.AddSeparator()
 		mReset := systray.AddMenuItem("Reset Network", "Emergency network cleanup")
@@ -30,10 +30,16 @@ func RunTray(dashboardPort int) {
 		go func() {
 			for {
 				select {
-				case <-mConnect.ClickedCh:
-					url := fmt.Sprintf("http://127.0.0.1:%d/#connect", dashboardPort)
-					AppendLog("Menubar: opening network selection")
-					_ = exec.CommandContext(context.Background(), "open", url).Start()
+				case <-mConnectNow.ClickedCh:
+					go func() {
+						AppendLog("Menubar: Connect now triggered")
+						if ConnectNowOrHint() {
+							return
+						}
+						url := fmt.Sprintf("http://127.0.0.1:%d/#connect", dashboardPort)
+						AppendLog("Menubar: opening network selection")
+						_ = exec.CommandContext(context.Background(), "open", url).Start()
+					}()
 
 				case <-mDashboard.ClickedCh:
 					url := fmt.Sprintf("http://127.0.0.1:%d", dashboardPort)

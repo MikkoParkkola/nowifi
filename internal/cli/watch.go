@@ -14,8 +14,10 @@ import (
 	"github.com/MikkoParkkola/nowifi/internal/detect"
 	"github.com/MikkoParkkola/nowifi/internal/failreport"
 	"github.com/MikkoParkkola/nowifi/internal/guard"
+	"github.com/MikkoParkkola/nowifi/internal/history"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/portal"
+	"github.com/MikkoParkkola/nowifi/internal/portalcred"
 	"github.com/MikkoParkkola/nowifi/internal/server"
 	"github.com/spf13/cobra"
 )
@@ -39,6 +41,8 @@ Loop:
   2. If connected: sleep, repeat
   3. If disconnected: rotate MAC and renew DHCP
   4. If auto_login is enabled: try the portal's automatic login
+     - Saved credentials ("nowifi portal login") are used first, so a portal
+       that needs your account re-authenticates without any prompt.
   5. Ctrl+C to stop and restore the original MAC address
 
 Enable automatic login with --auto-login or "nowifi config set auto_login true".`,
@@ -114,6 +118,11 @@ func runWatch(cmd *cobra.Command, args []string) {
 	} else {
 		fmt.Println("  Auto-login: off (enable with --auto-login)")
 	}
+	if key, ok := watchNetworkKey(iface); ok {
+		if _, err := portalcred.Get(key); err == nil {
+			fmt.Println("  Portal creds: stored (re-authentication will use them)")
+		}
+	}
 	fmt.Printf("  Press Ctrl+C to stop.\n\n")
 
 	online := func() bool { return bypass.HasInternetVia(ctx, 0) }
@@ -181,7 +190,7 @@ func watchLogin(ts, iface string) {
 		return
 	}
 	fmt.Printf("  %s  %s  Trying auto-login...\n", dim(ts), yellow("LOGIN"))
-	result, err := portal.AutoLogin(portalURL)
+	result, err := portal.AutoLoginWithOptions(portalURL, watchLoginOptions(iface))
 	switch {
 	case err != nil:
 		fmt.Printf("  %s  %s  Auto-login error: %v\n", dim(ts), red("ERR"), err)
@@ -190,6 +199,44 @@ func watchLogin(ts, iface string) {
 	default:
 		fmt.Printf("  %s  %s  %s\n", dim(ts), yellow("INFO"), result.Details)
 	}
+}
+
+// watchLoginOptions mirrors the consent flags the audit path uses, and
+// attaches stored portal credentials when this network has them. Stored
+// credentials imply the caller's consent: they were saved explicitly with
+// "nowifi portal login", so the login form's terms checkbox may be accepted
+// on the user's behalf.
+func watchLoginOptions(iface string) portal.Options {
+	options := portal.Options{}
+	if cfg, err := config.Load(); err == nil {
+		options.AutoAcceptTerms = cfg.AutoAcceptTerms
+		options.AutoRegister = cfg.AutoRegister
+	}
+	if key, ok := watchNetworkKey(iface); ok {
+		if creds, err := portalcred.Get(key); err == nil {
+			options.AutoAcceptTerms = true
+			options.Username = creds.Username
+			options.Password = creds.Password
+		}
+	}
+	return options
+}
+
+// Seams so tests can stub the OS lookouts behind watchNetworkKey.
+var (
+	watchWifiInfo = platform.GetWifiInfo
+	watchGateway  = platform.GetGateway
+)
+
+// watchNetworkKey derives the history pseudonym for the network iface is
+// currently associated with. It is false when the association is unknown.
+func watchNetworkKey(iface string) (string, bool) {
+	wifi, err := watchWifiInfo(iface)
+	if err != nil || wifi == nil || wifi.SSID == "" {
+		return "", false
+	}
+	gateway, _ := watchGateway(iface)
+	return history.NetworkKey(wifi.SSID, wifi.BSSID, gateway), true
 }
 
 // flagPortalURL is used by watch mode to remember the portal URL for auto-login.

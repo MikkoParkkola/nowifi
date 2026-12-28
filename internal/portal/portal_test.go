@@ -85,6 +85,75 @@ func TestAutoLoginConsentGating(t *testing.T) {
 	}
 }
 
+// A portal whose login form asks for a username and password must submit
+// the stored credentials from Options, accepting the terms checkbox, and
+// verify before reporting success.
+func TestAutoLoginCredentialFormSubmitsOptions(t *testing.T) {
+	var verifyCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `<form action="/login" method="post">
+				<input type="text" name="username">
+				<input type="password" name="password">
+				<input type="checkbox" name="terms" value="yes">
+				<p>Accept the terms and conditions</p>
+				<input type="submit" name="go" value="Log in">
+			</form>`)
+			return
+		}
+		if r.URL.Path != "/login" {
+			http.Error(w, "wrong path", http.StatusBadRequest)
+			return
+		}
+		if r.FormValue("username") != "me@example.com" || r.FormValue("password") != "secret" || r.FormValue("terms") != "yes" {
+			http.Error(w, "credentials not submitted", http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer server.Close()
+
+	result, err := autoLogin(server.URL, Options{AutoAcceptTerms: true, Username: "me@example.com", Password: "secret"}, func() bool {
+		verifyCalls.Add(1)
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Success || verifyCalls.Load() != 1 {
+		t.Fatalf("result = %#v, verifyCalls = %d", result, verifyCalls.Load())
+	}
+}
+
+// A portal that only asks for an e-mail address must submit the provided
+// username there instead of generating a disposable address, without
+// treating the submission as a registration.
+func TestAutoLoginEmailFormUsesUsernameWithoutRegistration(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `<form action="/login" method="post">
+				<input type="email" name="email">
+				<input type="submit" name="go" value="Connect">
+			</form>`)
+			return
+		}
+		if r.FormValue("email") != "me@example.com" {
+			http.Error(w, "username not used for e-mail field", http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer server.Close()
+
+	result, err := autoLogin(server.URL, Options{Username: "me@example.com"}, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Success {
+		t.Fatalf("result = %#v", result)
+	}
+}
+
 func TestAutoLoginHiddenFieldsAndVerifiedSuccess(t *testing.T) {
 	var verifyCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
