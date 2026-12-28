@@ -123,6 +123,30 @@ func Clear() error {
 	return nil
 }
 
+// Entry is one recorded method outcome, for callers that aggregate across
+// networks (the daily usage report). NetworkKey stays a one-way digest.
+type Entry struct {
+	NetworkKey string    `json:"network_key"`
+	Method     string    `json:"method"`
+	Stage      string    `json:"stage"`
+	Success    bool      `json:"success"`
+	ElapsedMS  int64     `json:"elapsed_ms"`
+	RecordedAt time.Time `json:"recorded_at"`
+}
+
+// Entries returns a copy of all retained entries, oldest first. Malformed or
+// missing history returns nil.
+func Entries() []Entry {
+	mu.Lock()
+	defer mu.Unlock()
+	stored := readEntries()
+	out := make([]Entry, len(stored))
+	for i, item := range stored {
+		out[i] = Entry(item)
+	}
+	return out
+}
+
 // readEntries returns an empty history for missing or malformed JSON. Valid
 // JSON with invalid or legacy records is filtered so raw network identifiers
 // from older files cannot leak into newly written history.

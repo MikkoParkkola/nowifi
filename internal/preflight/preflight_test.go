@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/MikkoParkkola/nowifi/internal/config"
+	"github.com/MikkoParkkola/nowifi/internal/monitor"
 	"github.com/MikkoParkkola/nowifi/internal/toolchain"
 )
 
@@ -16,6 +17,7 @@ func stubReadyAssessment(t *testing.T) {
 	oldGOOS, oldPrivileged := goos, isPrivileged
 	oldListTools, oldLoadConfig := listTools, loadConfig
 	oldMonitorSupported, oldMonitorInterfaces := monitorSupported, monitorInterfaces
+	oldMonitorUSBAdapters := monitorUSBAdapters
 	oldOtherInterfaces := otherInterfaces
 
 	goos = "linux"
@@ -35,11 +37,13 @@ func stubReadyAssessment(t *testing.T) {
 	}
 	monitorSupported = func(string) bool { return true }
 	monitorInterfaces = func() []string { return nil }
+	monitorUSBAdapters = func() []monitor.USBAdapter { return nil }
 	otherInterfaces = func(string) []string { return []string{"eth1"} }
 	t.Cleanup(func() {
 		goos, isPrivileged = oldGOOS, oldPrivileged
 		listTools, loadConfig = oldListTools, oldLoadConfig
 		monitorSupported, monitorInterfaces = oldMonitorSupported, oldMonitorInterfaces
+		monitorUSBAdapters = oldMonitorUSBAdapters
 		otherInterfaces = oldOtherInterfaces
 	})
 }
@@ -134,6 +138,91 @@ func TestAssessStatusMapping(t *testing.T) {
 			if capabilities[id].Action == "" {
 				t.Errorf("%s has no remediation", id)
 			}
+		}
+	})
+}
+
+func TestAssessMonitorAdapterCapability(t *testing.T) {
+	t.Run("detected adapter guides interface selection", func(t *testing.T) {
+		stubReadyAssessment(t)
+		goos = "darwin"
+		monitorSupported = func(string) bool { return false }
+		monitorInterfaces = func() []string { return nil }
+		monitorUSBAdapters = func() []monitor.USBAdapter {
+			return []monitor.USBAdapter{
+				{Vendor: "0x0bda", Product: "RTL8812BU WiFi Adapter", Chipset: "RTL8812BU"},
+				{Vendor: "0x0bda", Product: "Second identical dongle", Chipset: "RTL8812BU"},
+			}
+		}
+		capability := capabilitiesByID(Assess("en0"))["monitor_adapter"]
+		if capability.Status != StatusSetupRequired {
+			t.Fatalf("monitor_adapter status = %q, want setup_required", capability.Status)
+		}
+		if !strings.Contains(capability.Summary, "Detected USB Wi-Fi adapter: Realtek RTL8812BU") {
+			t.Fatalf("summary omits detected chipset: %q", capability.Summary)
+		}
+		if strings.Contains(capability.Summary, "adapters") {
+			t.Fatalf("duplicate chipsets should not pluralize the summary: %q", capability.Summary)
+		}
+		if !strings.Contains(capability.Action, "--interface") {
+			t.Fatalf("action omits --interface guidance: %q", capability.Action)
+		}
+	})
+
+	t.Run("multiple distinct chipsets pluralize", func(t *testing.T) {
+		stubReadyAssessment(t)
+		goos = "darwin"
+		monitorSupported = func(string) bool { return false }
+		monitorInterfaces = func() []string { return nil }
+		monitorUSBAdapters = func() []monitor.USBAdapter {
+			return []monitor.USBAdapter{
+				{Vendor: "0x0bda", Chipset: "RTL8812BU"},
+				{Vendor: "0cf3", Chipset: "AR9271"},
+			}
+		}
+		capability := capabilitiesByID(Assess("en0"))["monitor_adapter"]
+		if !strings.Contains(capability.Summary, "Detected USB Wi-Fi adapters: Realtek RTL8812BU, Atheros AR9271") {
+			t.Fatalf("summary omits detected chipsets: %q", capability.Summary)
+		}
+	})
+
+	t.Run("no adapter detected lists known-good chipsets", func(t *testing.T) {
+		stubReadyAssessment(t)
+		goos = "darwin"
+		monitorSupported = func(string) bool { return false }
+		monitorInterfaces = func() []string { return nil }
+		monitorUSBAdapters = func() []monitor.USBAdapter { return nil }
+		capability := capabilitiesByID(Assess("en0"))["monitor_adapter"]
+		if capability.Status != StatusSetupRequired {
+			t.Fatalf("monitor_adapter status = %q, want setup_required", capability.Status)
+		}
+		if !strings.Contains(capability.Summary, "No USB monitor-mode adapter detected") {
+			t.Fatalf("summary omits no-adapter finding: %q", capability.Summary)
+		}
+		for _, chipset := range []string{"RTL8812AU/BU", "AR9271", "MT7612U", "RT5372"} {
+			if !strings.Contains(capability.Action, chipset) {
+				t.Errorf("action omits known-good chipset %s: %q", chipset, capability.Action)
+			}
+		}
+	})
+
+	t.Run("omitted when monitor mode is ready", func(t *testing.T) {
+		stubReadyAssessment(t)
+		monitorUSBAdapters = func() []monitor.USBAdapter {
+			t.Fatal("USB adapter probe must not run when monitor mode is ready")
+			return nil
+		}
+		if _, ok := capabilitiesByID(Assess("wlan0"))["monitor_adapter"]; ok {
+			t.Fatal("monitor_adapter capability present although monitor mode is ready")
+		}
+	})
+
+	t.Run("omitted on unsupported platform", func(t *testing.T) {
+		stubReadyAssessment(t)
+		goos = "freebsd"
+		report := Assess("wlan0")
+		if _, ok := capabilitiesByID(report)["monitor_adapter"]; ok {
+			t.Fatal("monitor_adapter capability present on unsupported platform")
 		}
 	})
 }

@@ -57,7 +57,78 @@ export default {
 
     return new Response("Not Found", { status: 404, headers: corsHeaders() });
   },
+
+  // Cron: aggregate the last 7 days of events into rankings and cache
+  // them in KV for /rankings to serve.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(updateRankings(env));
+  },
 };
+
+// Aggregates raw AE rows into the rankings payload /rankings serves.
+// rows: [{ technique, wins, attempts }] as returned by the AE SQL query.
+// Exported for tests.
+export function aggregateRankings(rows) {
+  const eligible = rows.filter(
+    (r) => r && typeof r.technique === "string" && r.technique !== "" && r.attempts >= 20
+  );
+  eligible.sort((a, b) => b.wins - a.wins || b.attempts - a.attempts);
+  const order = eligible.map((r) => r.technique);
+  const win_rates = {};
+  for (const r of eligible) {
+    win_rates[r.technique] = Math.round((r.wins / r.attempts) * 1000) / 1000;
+  }
+  return {
+    version: Math.floor(Date.now() / 1000),
+    order,
+    win_rates,
+    updated: new Date().toISOString(),
+  };
+}
+
+async function updateRankings(env) {
+  if (!env.AE_SQL_TOKEN || !env.CF_ACCOUNT_ID) {
+    console.log("rankings: AE_SQL_TOKEN or CF_ACCOUNT_ID not set; keeping previous rankings");
+    return;
+  }
+  if (!env.RANKINGS) {
+    console.log("rankings: RANKINGS KV not bound; skipping aggregation");
+    return;
+  }
+
+  const query =
+    "SELECT blob1 AS technique, SUM(double2) AS wins, COUNT() AS attempts " +
+    "FROM nowifi_events " +
+    "WHERE timestamp > NOW() - INTERVAL '7' DAY " +
+    "GROUP BY technique ORDER BY wins DESC";
+
+  let payload;
+  try {
+    const resp = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/analytics_engine/sql`,
+      {
+        method: "POST",
+        headers: { "X-Query-Key": env.AE_SQL_TOKEN, "Content-Type": "text/plain" },
+        body: query,
+      }
+    );
+    const body = await resp.json();
+    if (!resp.ok || !body.success) {
+      console.log("rankings: AE SQL query failed:", resp.status);
+      return;
+    }
+    payload = aggregateRankings(body.result || []);
+  } catch (err) {
+    console.log("rankings: aggregation failed:", err && err.message);
+    return;
+  }
+
+  try {
+    await env.RANKINGS.put("rankings.json", JSON.stringify(payload));
+  } catch (err) {
+    console.log("rankings: KV write failed:", err && err.message);
+  }
+}
 
 async function handleEvent(request, env) {
   let event;
@@ -110,13 +181,13 @@ async function handleRankings(request, env) {
     }
   }
 
-  // Baseline: no crowdsourced data yet.
+  // Baseline: no crowdsourced data yet. Same schema the cron job writes.
   return json(
     {
       version: 0,
-      generated_at: new Date().toISOString(),
-      providers: {},
-      note: "No aggregate data yet. Client should keep using built-in profiles.",
+      order: [],
+      win_rates: {},
+      updated: new Date().toISOString(),
     },
     200
   );

@@ -31,6 +31,7 @@ import (
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/privilege"
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
+	"github.com/MikkoParkkola/nowifi/internal/telemetry"
 	"github.com/MikkoParkkola/nowifi/internal/tunnel"
 )
 
@@ -126,7 +127,10 @@ type Config struct {
 	// programmatic legacy behavior; the CLI always sets this explicitly.
 	Autopilot        bool
 	ApprovalRequired bool
-	Approve          func(techniques.BypassTechniqueInfo) bool
+	// Rankings holds community win rates from opt-in telemetry, fetched once
+	// per autopilot run by selectAutopilotRunners. Nil means no bias.
+	Rankings *telemetry.Rankings
+	Approve  func(techniques.BypassTechniqueInfo) bool
 	// CAPPORTURL is the RFC 8908 captive-portal API endpoint, typically
 	// discovered via DHCP option 114 or router advertisement option 37.
 	// Empty string means CAPPORT API is unavailable for this network.
@@ -807,10 +811,23 @@ func baseAutopilotPriority(id techniques.ID, config *Config) int {
 	}
 }
 
+// maxRankingsBonus caps the community-rankings priority bonus. The base
+// autopilot priority moves in bands 10 wide, so a bonus of 9 can never, on
+// its own, promote a technique past a full band — community data only
+// nudges ordering within the range local factors set. A single remembered
+// history outcome contributes up to 100 (diminishing with age), far more
+// than 9, so local experience always dominates the community prior.
+const maxRankingsBonus = 9
+
 func autopilotPriority(id techniques.ID, config *Config) int {
 	priority := baseAutopilotPriority(id, config)
 	if config != nil {
 		priority -= history.Score(config.NetworkKey, string(id))
+		if config.Rankings != nil {
+			if rate, ok := config.Rankings.WinRates[string(id)]; ok && rate > 0 {
+				priority -= int(maxRankingsBonus * rate)
+			}
+		}
 	}
 	return priority
 }
@@ -818,6 +835,13 @@ func autopilotPriority(id techniques.ID, config *Config) int {
 func selectAutopilotRunners(runners []techniqueRunner, config *Config, probes *ProbeResults) []techniqueRunner {
 	if config == nil || !config.Autopilot {
 		return runners
+	}
+	// Opt-in telemetry bias: fetch once per run, never more than 2s, and
+	// silently continue without it on any failure.
+	if config.Rankings == nil {
+		if r, ok := telemetry.FetchRankings(context.Background()); ok {
+			config.Rankings = &r
+		}
 	}
 	selected := make([]techniqueRunner, 0, len(runners))
 	for _, runner := range runners {

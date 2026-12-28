@@ -109,7 +109,8 @@ func TestStateChangingEndpointsRequirePostAndCSRF(t *testing.T) {
 	handler := server.routes()
 	paths := []string{
 		"/api/audit", "/api/diagnose", "/api/probe", "/api/reset",
-		"/api/networks/scan", "/api/networks/select", "/api/connect", "/api/recover", "/api/approval",
+		"/api/networks/scan", "/api/networks/select", "/api/connect", "/api/recover",
+		"/api/approval", "/api/setup",
 	}
 	for _, path := range paths {
 		t.Run(path+" method", func(t *testing.T) {

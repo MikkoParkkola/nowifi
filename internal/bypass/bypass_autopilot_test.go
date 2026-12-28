@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
+	"github.com/MikkoParkkola/nowifi/internal/telemetry"
 )
 
 func TestAutopilotSelectionRequiresVictimSafetyAndEndpoint(t *testing.T) {
@@ -55,5 +56,44 @@ func TestAutopilotApprovalHappensBeforeActiveAttempt(t *testing.T) {
 		if result.Success || !strings.Contains(result.Details, "not approved") {
 			t.Fatalf("unapproved technique executed: %#v", result)
 		}
+	}
+}
+
+func TestAutopilotRankingsBiasBounded(t *testing.T) {
+	plain := &Config{Autopilot: true}
+	ranked := &Config{
+		Autopilot: true,
+		Rankings: &telemetry.Rankings{
+			Version:  1,
+			Order:    []string{string(techniques.WARPTunnel)},
+			WinRates: map[string]float64{string(techniques.WARPTunnel): 1.0},
+		},
+	}
+
+	without := autopilotPriority(techniques.WARPTunnel, plain)
+	with := autopilotPriority(techniques.WARPTunnel, ranked)
+	if with >= without {
+		t.Fatalf("high win-rate technique not favored: with=%d without=%d", with, without)
+	}
+	if delta := without - with; delta > maxRankingsBonus {
+		t.Fatalf("bonus %d exceeds bound %d", delta, maxRankingsBonus)
+	}
+
+	// A zero win rate must rank exactly like no rankings data.
+	low := &Config{
+		Autopilot: true,
+		Rankings: &telemetry.Rankings{
+			Version:  1,
+			Order:    []string{string(techniques.WARPTunnel)},
+			WinRates: map[string]float64{string(techniques.WARPTunnel): 0.0},
+		},
+	}
+	if autopilotPriority(techniques.WARPTunnel, low) != without {
+		t.Error("zero win rate must not change priority vs no rankings")
+	}
+
+	// Unknown techniques are untouched.
+	if autopilotPriority(techniques.ChiselTunnel, ranked) != autopilotPriority(techniques.ChiselTunnel, plain) {
+		t.Error("technique absent from rankings must not be biased")
 	}
 }

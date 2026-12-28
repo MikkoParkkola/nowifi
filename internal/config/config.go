@@ -33,9 +33,14 @@ type Config struct {
 	AutoAcceptTerms bool   `json:"auto_accept_terms"`
 	AutoRegister    bool   `json:"auto_register"`
 	AllowDisruption bool   `json:"allow_disruption"`
-	SSHServer       string `json:"ssh_server,omitempty"`
-	UpstreamProxy   string `json:"upstream_proxy,omitempty"`
-	Wordlist        string `json:"wordlist,omitempty"`
+
+	// SetupDone records that guided setup was completed or explicitly skipped,
+	// so the dashboard wizard stops prompting on every start.
+	SetupDone bool `json:"setup_done"`
+
+	SSHServer     string `json:"ssh_server,omitempty"`
+	UpstreamProxy string `json:"upstream_proxy,omitempty"`
+	Wordlist      string `json:"wordlist,omitempty"`
 
 	// Wave 21-22 server URLs (persisted for zero-config reuse).
 	WSServer        string `json:"ws_server,omitempty"`
@@ -213,6 +218,7 @@ func knownConfigKeys() map[string]struct{} {
 		"grpc_server":          {},
 		"connectip_server":     {},
 		"report_failures":      {},
+		"setup_done":           {},
 		"tunnel_token":         {},
 		"tunnel_cert_pin":      {},
 		"allow_affects_others": {},

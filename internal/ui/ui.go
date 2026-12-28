@@ -82,6 +82,7 @@ type State struct {
 	ResumeAvailable  bool             `json:"resume_available"`
 	MonitorLimit     string           `json:"monitor_limit"`
 	Preflight        preflight.Report `json:"preflight"`
+	Wizard           WizardState      `json:"wizard"`
 	PendingForensics int              `json:"pending_forensics"`
 	Forensics        []ForensicState  `json:"forensics"`
 
@@ -95,6 +96,22 @@ type State struct {
 	selectedTarget *crack.WifiTarget
 	approval       *pendingApproval
 }
+
+// WizardState reports the guided first-run setup progress. The wizard stays
+// active until setup_done is saved; the stage is the first unfinished
+// prerequisite. Stages run privilege (when missing) -> consent -> done; the
+// final network choice stays with the dashboard's connect section.
+type WizardState struct {
+	Active    bool   `json:"active"`
+	Stage     string `json:"stage"`
+	Completed bool   `json:"completed"`
+}
+
+const (
+	wizardStagePrivilege = "privilege"
+	wizardStageConsent   = "consent"
+	wizardStageDone      = "done"
+)
 
 // PortalState holds detected captive portal info.
 type PortalState struct {
@@ -451,7 +468,7 @@ func runDiagnoseBackground() {
 	AppendLog("Diagnosis complete.")
 }
 
-func runAuditBackground() {
+func runAuditBackground(autopilot bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			state.mu.Lock()
@@ -462,13 +479,13 @@ func runAuditBackground() {
 	}()
 
 	gatherWifiInfo()
-	portal := checkPortal()
+	portal := portalCheckFn()
 
 	// Probe first. The native bypass engine consumes these exact results.
 	for _, p := range ProbeNames {
 		setProbeStatus(p.Key, "pending", "")
 	}
-	probeResults, _ := runProbesIncremental()
+	probeResults, _ := probeSuiteFn()
 
 	methods := assessMethods()
 	state.mu.Lock()
@@ -495,12 +512,44 @@ func runAuditBackground() {
 		AllowDisruption: cfg.AllowDisruption,
 	}
 	state.Status = "bypassing"
-	state.Message = "Probe complete; every selected active method requires approval"
+	if autopilot {
+		state.Message = "Probe complete; safe autopilot methods run without per-method prompts"
+	} else {
+		state.Message = "Probe complete; every selected active method requires approval"
+	}
 	state.Bypasses = nil
 	state.mu.Unlock()
-	AppendLog("Running native bypass pipeline with per-method approval")
-	results := runBypassesFn(probeResults, dashboardBypassConfig(portal, cfg), &dashboardPlatformOps{})
+	if autopilot {
+		AppendLog("Running native bypass pipeline in autopilot mode; attempted methods stay logged")
+	} else {
+		AppendLog("Running native bypass pipeline with per-method approval")
+	}
+	results := runBypassesFn(probeResults, dashboardBypassConfig(portal, cfg, autopilot), &dashboardPlatformOps{})
 	recordBypassResults(results)
+}
+
+// ConnectNowOrHint runs the one-click autopilot audit: safe methods get you
+// online without per-method approval prompts. It acts only when the device
+// has a Wi-Fi association and no operation or approval is pending; it reports
+// whether it acted, so callers can fall back to pointing the user at network
+// selection when there is no association.
+func ConnectNowOrHint() bool {
+	state.mu.Lock()
+	associated := state.SSID != ""
+	canRun := associated && (state.Status == "idle" || state.Status == "error") && state.approval == nil
+	if canRun {
+		state.Status = "probing"
+		state.Message = ""
+	}
+	state.mu.Unlock()
+	if !canRun {
+		if associated {
+			AppendLog("Connect now deferred: already busy")
+		}
+		return false
+	}
+	go runAuditBackground(true)
+	return true
 }
 
 func runResetBackground() {

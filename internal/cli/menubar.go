@@ -20,17 +20,12 @@ var menubarCmd = &cobra.Command{
 	Long: `Launch the macOS system tray (menubar) application.
 
 Shows the connection status in the macOS menu bar with quick actions:
-  - Connect (explicit open-network selection)
-  - Recover (explicit protected-network selection)
-  - Run Audit (per-method approval)
-  - Diagnose
-  - Probe Only
-  - Open Dashboard (web browser)
-  - Clear Results
-  - Reset Network
+  - Connect now (one-click autopilot audit; opens network selection when no Wi-Fi is associated)
+  - Open nowifi (opens the web dashboard in the browser)
+  - Reset Network (emergency network cleanup)
   - Quit
 
-The web dashboard also starts on the configured port.
+The web dashboard also starts on the fixed loopback port (--port, default 8321).
 Both the menubar and dashboard run until you choose Quit.`,
 	Run: runMenubar,
 }

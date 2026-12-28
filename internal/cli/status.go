@@ -15,6 +15,7 @@ import (
 	"github.com/MikkoParkkola/nowifi/internal/detect"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/report"
+	"github.com/spf13/cobra"
 )
 
 // Connection states shown to the user.
@@ -90,6 +91,26 @@ func describeWifi(wifi *platform.WifiInfo, err error) string {
 		}
 	}
 	return fmt.Sprintf("%s on %s (channel %s, %d dBm)", name, flagInterface, wifi.Channel, wifi.RSSI)
+}
+
+// statusCmd answers one question in one command: what is the state of this
+// connection, and what is the next step. It is read-only; it changes nothing
+// on the network and takes no flags.
+var statusCmd = &cobra.Command{
+	Use:   "status",
+	Short: "Show whether you are connected and what to do next",
+	Long: `Prints the current connection state in plain language, plus the next
+step to get online. Nothing on the network is changed.`,
+	Run: runStatus,
+}
+
+func runStatus(_ *cobra.Command, _ []string) {
+	wifi, wifiErr := platform.GetWifiInfo(flagInterface)
+	if wifiErr == nil && wifi != nil && wifi.SSID != "" {
+		fmt.Printf("  %s %s\n", bold("Network:"), describeWifi(wifi, nil))
+	}
+	online := checkOnline(context.Background())
+	printConnectionStatus(os.Stdout, describeConnection(detectPortal(flagInterface), online))
 }
 
 // input is shared so consecutive prompts do not lose buffered input.

@@ -11,240 +11,159 @@
 
 ### No WiFi? Now WiFi.
 
-**Author: Mikko Parkkola**
+**Written and maintained by Mikko Parkkola, released under the AGPL-3.0 license.**
 
 One probe. Informed choices. 47 techniques. Local changes are restored on exit.
-
-```bash
-sudo nowifi
-```
 
 <p align="center">
   <img src="docs/images/nowifi-dashboard.webp" alt="nowifi consumer dashboard with network selection, readiness checks, and informed bypass approval" width="800">
 </p>
 
-`nowifi` is an offline-prepared **captive portal bypass and Wi-Fi password recovery tool for macOS and Linux**. Use the native macOS GUI or CLI for hotel, airport, cafe, and inflight Wi-Fi. It probes once, selects feasible methods from 39 portal techniques, and explains each active attempt before asking your approval. A successful proxy is configured automatically. `Ctrl+C` restores local network changes.
+`nowifi` is an offline-prepared **captive portal bypass and Wi-Fi password recovery tool for macOS and Linux**. Use the native macOS app or the CLI for hotel, airport, cafe, and inflight Wi-Fi. It probes once, selects feasible methods from 39 portal techniques, and explains each active attempt before asking your approval. A successful proxy is configured automatically. `Ctrl+C` restores local network changes.
 
-For a password-protected network that you own or are authorized to assess, use `nowifi crack`. Its default is passive PMKID/handshake capture followed by offline password auditing. WPS, online guessing, active beacons, and deauthentication require `--allow-active`.
+For a password-protected network that you own or are authorized to assess, use `nowifi crack`. Its default is passive PMKID/handshake capture followed by offline password auditing; active techniques require `--allow-active` (WPS, online guessing, active beacons, deauthentication).
 
-When no Wi-Fi is connected, nowifi lists nearby networks and waits for your selection. It joins a selected open network after confirmation; a protected network goes through the password-audit flow. There is no automatic strongest-SSID choice.
+When no Wi-Fi is connected, nowifi lists nearby networks and waits for your selection. It joins a selected open network after confirmation; a protected network goes through the password-audit flow. There is no automatic strongest-SSID choice; every join waits for your confirmation.
 
 ---
 
-## Installation
+## How to use it
 
-### Prepared Installation (Recommended)
+### 1. Install
 
-Run this while internet is available:
+Run this while you still have internet:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MikkoParkkola/nowifi/main/install.sh | bash
 ```
 
-Review the plan before anything changes. The installer downloads a checksum-verified release, prepares supported third-party tools, and installs the native macOS app. Password auditing starts with built-in candidates; `--password-file FILE` adds a local list. Use `--dry-run` to inspect the plan or `--offline-bundle FILE` to save prepared resources. Source builds use `make build`, `make macos-app`, and `nowifi tools install --all` while online.
+The installer downloads a checksum-verified release, prepares supported third-party tools, and installs the native macOS app. Use `--dry-run` to inspect the plan before anything changes, or `--offline-bundle FILE` to save prepared resources for offline machines.
 
-A bare Homebrew install does not prepare offline recovery. Complete it while online:
+On macOS you can also use Homebrew:
 
 ```bash
-brew trust --tap MikkoParkkola/tap   # Homebrew 6.0+
-brew install MikkoParkkola/tap/nowifi
+brew install MikkoParkkola/tap/nowifi          # command-line tool
+brew install --cask MikkoParkkola/tap/nowifi   # Nowifi.app (menubar + dashboard)
+```
+
+The app bundle is ad-hoc signed, so passing brew's no-quarantine option keeps macOS Gatekeeper quiet. A Homebrew install does not prepare the offline toolchain; finish that once, while you are online.
+
+```bash
 nowifi tools install --all
 nowifi preflight
 ```
 
-Supported platforms are Apple Silicon, Intel Macs, Linux x86_64, and Linux arm64. Missing packages, hardware limitations, and optional configuration are reported explicitly.
+Supported platforms are Apple Silicon, Intel Macs, Linux x86_64, and Linux arm64. Missing packages, hardware limitations, and optional configuration are reported plainly. To preview removal, run `./uninstall.sh --dry-run`: it preserves user data, and offers administrator-approved helper removal separately.
 
-Preview removal with `./uninstall.sh --dry-run`. The uninstaller removes the app and managed tools, preserves user data and shared system packages, and offers administrator-approved helper removal separately.
+Already installed? `nowifi update` upgrades in place: it downloads the latest release, verifies the SHA-256 checksum and its Sigstore signature, and keeps the previous binary next to the new one.
 
-See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the current release summary and limitations.
-
-### Pre-built Binaries (Manual)
-
-Download the latest release for your platform from
-[GitHub Releases](https://github.com/MikkoParkkola/nowifi/releases/latest)
-and verify checksums against
-[`checksums.sha256`](https://github.com/MikkoParkkola/nowifi/releases/latest/download/checksums.sha256).
-Release assets also include CycloneDX SBOMs, Sigstore keyless signatures
-(`.sigstore.json` bundles), and GitHub provenance attestations.
+### 2. Check where you stand
 
 ```bash
-# macOS Apple Silicon
-curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/nowifi-darwin-arm64.tar.gz
-curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/checksums.sha256
-shasum -a 256 -c checksums.sha256 --ignore-missing
-tar xzf nowifi-darwin-arm64.tar.gz
-sudo install -m 0755 nowifi-darwin-arm64 /usr/local/bin/nowifi
-sudo install -m 0755 nowifi-helper-darwin-arm64 /usr/local/bin/nowifi-helper
-
-# macOS Intel
-curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/nowifi-darwin-amd64.tar.gz
-curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/checksums.sha256
-shasum -a 256 -c checksums.sha256 --ignore-missing
-tar xzf nowifi-darwin-amd64.tar.gz
-sudo install -m 0755 nowifi-darwin-amd64 /usr/local/bin/nowifi
-sudo install -m 0755 nowifi-helper-darwin-amd64 /usr/local/bin/nowifi-helper
-
-# Linux x86_64
-curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/nowifi-linux-amd64.tar.gz
-curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/checksums.sha256
-sha256sum -c checksums.sha256 --ignore-missing
-tar xzf nowifi-linux-amd64.tar.gz
-sudo install -m 0755 nowifi-linux-amd64 /usr/local/bin/nowifi
-
-# Linux ARM64
-curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/nowifi-linux-arm64.tar.gz
-curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/checksums.sha256
-sha256sum -c checksums.sha256 --ignore-missing
-tar xzf nowifi-linux-arm64.tar.gz
-sudo install -m 0755 nowifi-linux-arm64 /usr/local/bin/nowifi
+nowifi status
 ```
 
-### Build from Source
+One command, plain language: one of four states (`online`, `login_required`, `blocked`, `offline`) and the next command to run. Read-only -- it changes nothing on the network.
 
 ```bash
-git clone https://github.com/MikkoParkkola/nowifi.git
-cd nowifi
-make build
-make test-short
-make ci
-sudo install -m 0755 bin/nowifi /usr/local/bin/nowifi  # optional
+nowifi preflight     # readiness check, no network requests; also reports USB monitor-mode adapters
+nowifi doctor        # system health, split into required and optional checks
 ```
 
-Requires Go 1.26+. The macOS menubar (`nowifi menubar`) requires CGO and is
-only included in native macOS source builds. Release binaries hide it.
-
-### macOS App
+### 3. Get online
 
 ```bash
-make macos-app
-open dist/Nowifi.app
-```
-
-The app contains nowifi, its fixed privileged helper, a native menubar launcher, and the embedded local dashboard. It supports readiness checks, Wi-Fi selection, passive recovery, per-method approval, private reports, and network reset. This target creates an unsigned development bundle; it does not download a frontend or require Xcode.
-
-On macOS, choose **Set up macOS network permissions** in the dashboard, or run `sudo nowifi privilege install` while online. macOS requests administrator approval. The helper exposes only scanning, joining, passive recovery, proxy settings, and cleanup; it does not execute caller-supplied shell commands. Remove it with `sudo nowifi privilege uninstall`.
-
----
-
-## Quick Start
-
-```bash
-# First-run readiness and optional guided setup
-nowifi setup --wizard
-
 # Probe once, review side effects, then approve each active attempt.
 sudo nowifi
 
-# Optional guided setup for SSH, an upstream proxy, consent, or a wordlist.
-nowifi setup --wizard
-
-# Local readiness check (no network requests)
-nowifi preflight
-
-# Read-only assessment (no changes to network)
-nowifi diagnose
-
-# Check the connection, confirm, bypass, and stay connected until you stop.
-sudo nowifi
-
-# Capture a forensic package when an environment can't be bypassed (read-only)
-nowifi forensics
-
-# Passive capture and offline WPA auditing; joins after recovery by default.
-sudo nowifi crack
-
-# Resume offline auditing without another radio capture.
-sudo nowifi crack --resume
-
-# Explicitly permit active radio operations and online techniques.
-sudo nowifi crack --allow-active
-
-# Check system health
-nowifi doctor
+# Or use the dashboard:
+nowifi ui
 ```
 
 `sudo nowifi` checks for working internet, probes once, and selects feasible techniques. Before an active attempt it shows the purpose, detection risk, external infrastructure, and possible effect on other users. Disruptive methods require `--allow-disruption`; `--approve-all` explicitly pre-approves unattended attempts. Successful access is maintained until `Ctrl+C`, and the exit summary lists restored state.
 
+The dashboard walks you through first-time setup (macOS network permissions, consent) and then offers a single **Connect me** button: pick a network if none is joined, or run the consented bypass directly. The wizard appears once; every later visit opens straight on the connect screen.
+
 On Linux there is no system-wide proxy. When a technique provides a local SOCKS5 proxy, nowifi prints the address to use, for example `export ALL_PROXY=socks5h://127.0.0.1:1080`.
 
----
+### 4. Stay connected
 
-## Key Features
+Hotel and airport portals log you out every few hours. Save the login once per network:
 
-- **Session persistence** — maintains an approved connection until `Ctrl+C`. Reconnection follows the saved safety and approval policy.
-- **Stealth-first defaults** — passive discovery precedes active attempts. Online guessing, deauthentication, default credentials, and disruptive cloning are opt-in. Detection risk is disclosed before attempts.
-- **Inflight WiFi intelligence** — profiles for 7 major providers covering 40+ airlines guide technique ordering, with high-latency awareness.
-- **Tunnel servers you control** — `nowifi server create` sets up an endpoint and saves it to your configuration. A local server is used only with consent.
-- **Prepared offline runtime** — installation downloads supported tools and password resources while online. Captive operation never downloads tools, wordlists, or configuration.
-- **Local readiness and efficient probing** — preflight finds missing hardware and tools; bounded probes reuse short-lived cached results, while successful local outcomes improve recommendations.
-- **Private failure forensics** — preview, export, or delete sanitized local reports; submission waits for connectivity and explicit approval.
-- **Journaled clean restore** — network changes are recorded before execution. `Ctrl+C`, termination, or closing the terminal restores the original MAC, proxy, routes, TTL, firewall rules, and tunnel processes. After a crash, `sudo nowifi reset` replays the journal.
+```bash
+sudo nowifi portal login    # prompts for username and password, verifies them, stores them
+nowifi portal list          # which networks have stored credentials
+sudo nowifi portal forget   # remove them for the current network
+```
 
----
+Credentials are stored under `~/.nowifi/` keyed by a one-way digest of the network, so your network names are never saved, and passwords are never printed back. Then keep the session alive:
 
-## Common Commands and Examples
+```bash
+sudo nowifi watch
+```
+
+`watch` reconnects after session expiry and re-authenticates the portal with your saved login automatically, without a prompt.
+
+### 5. When you need more
+
+```bash
+sudo nowifi crack            # passive capture and offline WPA auditing; joins after recovery by default
+nowifi diagnose              # read-only security assessment (no changes to network)
+nowifi forensics             # capture a forensic package when an environment can't be bypassed (read-only)
+nowifi scan                  # nearby networks with signal/security info
+nowifi score                 # grade nearby networks A-F
+```
 
 The full list of commands and flags is in [`docs/REFERENCE.md`](docs/REFERENCE.md).
+
+---
+
+## Common commands
 
 | Command | What it does |
 |---------|-------------|
 | `sudo nowifi` | Check the connection, ask for confirmation, bypass, maintain access, restore on exit |
-| `nowifi -p` | Same read-only check as `nowifi diagnose` |
-| `nowifi --dry-run` | Same read-only check as `nowifi diagnose` |
+| `nowifi status` | Print whether you are online and what to do next |
+| `nowifi ui` | Launch the web dashboard (first-run wizard, one-click connect) |
+| `nowifi portal login` / `list` / `forget` | Store, show, or remove portal logins used by `watch` |
+| `sudo nowifi watch` | Maintain access — auto-reconnect on session expiry, re-authenticate with saved logins |
+| `nowifi update` | Upgrade to the latest release (checksum + signature verified) |
+| `nowifi -p` | Read-only, like `nowifi diagnose` |
 | `sudo nowifi --auto` | Confirm in advance and skip the prompt |
 | `sudo nowifi --allow-affects-others` | Also run techniques that affect other devices or the network operator |
-| `sudo nowifi --plain` | Plain text output (`--quiet` and `--verbose` are also available) |
 | `sudo nowifi --fast` | Skip stealth timing (faster but more detectable) |
 | `sudo nowifi -t URL` | Use a specific chisel tunnel server |
-| `sudo nowifi --http3-server https://vps:443` | HTTP/3-ALPN tunnel to nowifi server (#22) |
-| `sudo nowifi --doq-server 1.1.1.1:853` | Override default DoQ resolver (#21) |
-| `sudo nowifi --ech-server https://... --ech-config-list <b64>` | TLS 1.3 ECH domain fronting (#24) |
-| `sudo nowifi --masque-server https://proxy:443` | MASQUE tunnel via HTTP/3 Extended CONNECT (#27) |
-| `sudo nowifi --wt-server https://proxy:443/wt` | WebTransport tunnel over HTTP/3 (#28) |
-| `sudo nowifi --h2-proxy https://proxy:443` | HTTP/2 CONNECT tunnel (gRPC-style) (#29) |
-| `sudo nowifi --sse-server https://relay.example.com` | SSE streaming tunnel (#30) |
-| `sudo nowifi --grpc-server https://proxy:443` | gRPC bidi streaming tunnel (#31) |
-| `sudo nowifi --connectip-server https://proxy:443` | CONNECT-IP full IP tunnel (#32) |
-| `sudo nowifi -i en1` | Use a different WiFi interface (default: saved or detected) |
-| `nowifi recon -o klm.json` | Passive network fingerprint for contributing provider profiles |
-| `nowifi diagnose` | Read-only security assessment (no changes to network) |
+| `sudo nowifi -i en1` | Use a different WiFi interface |
 | `nowifi diagnose --json -o report.json` | Save diagnosis as JSON file |
-| `nowifi diagnose --fast` | Skip probe delays |
-| `nowifi --dry-run --json` | Print the read-only check as JSON |
-| `nowifi forensics` | Capture a portable forensic package of which channels survive enforcement (read-only, no sudo, local-only `holes-<ts>.{txt,json}`) |
-| `nowifi forensics --json` | Print the forensic package as JSON |
 | `nowifi forensics --baseline` | Capture a full-access baseline to diff against later under enforcement |
-| `nowifi report` | Review and submit queued reports from networks nowifi couldn't bypass (consent-gated GitHub issue, MACs redacted) |
-| `nowifi crack` | Passive capture and offline WPA auditing; active techniques require `--allow-active` |
-| `nowifi preflight` | Check offline readiness without network requests |
-| `nowifi privilege install` | Install the fixed macOS helper with administrator approval |
-| `nowifi report --list` | List pending local forensic reports |
-| `nowifi report preview <id>` | Preview sanitized reports; `export` and `delete` manage local copies |
+| `nowifi report` | Review and submit queued reports from networks nowifi couldn't bypass |
 | `nowifi crack --resume` | Continue offline auditing from a preserved capture |
-| `nowifi setup --wizard` | Guided endpoint, consent, and wordlist setup |
 | `nowifi crack --scan-only` | Scan for WiFi networks without attacking |
-| `nowifi scan` | Scan nearby WiFi networks with signal/security info (`--json` for JSON) |
-| `sudo nowifi watch` | Maintain access -- auto-reconnect on session expiry (`--auto-login` for portal login) |
+| `nowifi setup --wizard` | Guided endpoint, consent, and wordlist setup |
 | `nowifi history` | Show past sessions (`history show latest`, `history clear`, `--json`) |
 | `nowifi tools` | Show which optional external tools are installed |
 | `nowifi tools -d` | Checksum-verified auto-download of missing tools (chisel, hysteria, cloudflared) |
 | `nowifi server create` | Create a tunnel server (CF Worker or VPS) |
-| `nowifi server list` | List active tunnel servers |
-| `nowifi server rotate-token` | Redeploy the managed Worker with a fresh `nowifi_token` |
-| `nowifi server destroy` | Destroy a tunnel server |
-| `nowifi server info` | Show which techniques need a server |
-| `nowifi server flags` | List the server options accepted by `nowifi` |
 | `nowifi techniques` | List portal techniques and what each one needs |
 | `nowifi config list` | Show saved defaults such as tunnel endpoints and interface |
-| `sudo nowifi server listen` | Run the HTTP/3-ALPN tunnel server (peer for `--http3-server`) |
-| `nowifi ecosystem` | Show complementary tools (bettercap, wifiphisher, etc.) |
-| `nowifi setup` | Interactive first-time setup wizard |
 | `nowifi doctor` | System health check, split into required and optional checks |
-| `nowifi doctor --json` | Machine-readable health check output |
-| `nowifi ui` | Launch the read-only web dashboard |
 | `nowifi menubar` | Launch the macOS menubar app (native macOS source builds only) |
-| `nowifi score` | Grade nearby WiFi networks (A-F) |
 | `sudo nowifi reset` | Emergency network reset after crash/kill |
+
+More tunnel and ECH flags are listed under [Tunnel Server Setup](#tunnel-server-setup).
+
+---
+
+## Key features
+
+- **Session persistence** — maintains an approved connection until `Ctrl+C`. Reconnection follows the saved safety and approval policy on every retry, and saved portal logins re-authenticate without any prompt.
+- **Stealth-first defaults** — passive discovery precedes active attempts. Online guessing, deauthentication, default credentials, and disruptive cloning are opt-in. Detection risk is disclosed before attempts.
+- **Inflight WiFi intelligence** — profiles for 7 major providers covering 40+ airlines guide technique ordering, with high-latency awareness.
+- **Tunnel servers you control** — `nowifi server create` sets up an endpoint and saves it to your configuration. A local server is used only with consent.
+- **Prepared offline runtime** — installation downloads supported tools while online; the password list is embedded, so captive operation never downloads tools, wordlists, or configuration.
+- **Local readiness and efficient probing** — preflight finds missing hardware and tools, including USB Wi-Fi adapters that support monitor mode; successful local outcomes improve recommendations, and opt-in community telemetry nudges technique ordering.
+- **Private failure forensics** — preview, export, or delete sanitized local reports; submission waits for connectivity and explicit approval.
+- **Journaled clean restore** — network changes are recorded before execution. `Ctrl+C`, termination, or closing the terminal restores the original MAC, proxy, routes, TTL, firewall rules, and tunnel processes. After a crash, `sudo nowifi reset` replays the journal.
 
 ---
 
@@ -314,9 +233,9 @@ Submit this report to github.com/MikkoParkkola/nowifi? [y/N]
 
 On `y`, it files a GitHub issue with your authenticated `gh` CLI. Nothing is ever uploaded without that explicit consent. The network name is left out, and your MAC plus nearby device MACs are redacted to vendor IDs first. A declined report is not offered again. Disable with `nowifi config set report_failures false`.
 
-### Anonymous Telemetry (opt-in, zero-cost)
+### Anonymous telemetry (opt-in, zero-cost)
 
-nowifi can send anonymous data about which bypass techniques succeed on which captive portals. Purpose: security research + improved technique ordering in future releases.
+nowifi can send anonymous data about which bypass techniques succeed on which captive portals. Purpose: security research + improved technique ordering in future releases. Opting in also makes your local successful outcomes vote in the technique ordering.
 
 ```bash
 nowifi telemetry enable    # opt in
@@ -324,12 +243,18 @@ nowifi telemetry status    # show state
 nowifi telemetry disable   # opt out
 ```
 
-**Collected**: technique ID, success, provider, duration, version, country, OS/architecture (e.g. `darwin/arm64`)
+**Collected**: technique ID, success, provider, duration, version, country, OS/architecture. One record, as sent: `darwin/arm64`.
 **NEVER collected**: IP, MAC, SSID, portal URL, DNS names, or any personal identifier
 
 Data goes to a single Cloudflare Worker running on the free tier (100K events/day). Source: [worker/telemetry/](worker/telemetry/).
 
-### WPA Cracking (4 techniques)
+### Daily heartbeat (default-on, separate from telemetry)
+
+Released builds send one anonymous heartbeat per day: an install id, the day it was created, a shared machine id, the version, and the OS/architecture. The same send reports which techniques ran and succeeded over the past completed days, as counts only (for example `ipv6_bypass:4:0:1`). This is separate from the opt-in telemetry above and needs no action from you.
+
+To send nothing at all, set any of `NO_TELEMETRY`, `DO_NOT_TRACK`, or `NOWIFI_NO_TELEMETRY` (any value except `0` or `false`). Dev builds, CI runs, and unset versions never send. State lives in `~/.nowifi/heartbeat/`; deleting that directory resets the install id.
+
+### WPA cracking (4 techniques)
 
 These assess the WiFi password of a network you own. A target SSID and confirmation are required, external tools are needed, and nowifi does not enable monitor mode itself. The stages run in order, and slower fallback steps only run if the earlier capture and smart-crack stages fail.
 
@@ -340,11 +265,11 @@ These assess the WiFi password of a network you own. A target SSID and confirmat
 | C3 | **Handshake capture + hashcat** | Deauth a client, capture 4-way handshake, GPU crack |
 | C4 | **WPS PIN brute force** | Brute force 11,000 PIN combinations (2-10 hours, last resort) |
 
-### Smart Cracking (4 additional strategies)
+### Smart cracking (4 additional strategies)
 
 | # | Technique | How it works |
 |---|-----------|-------------|
-| C5 | **Smart common passwords** | Top 1000 WiFi passwords (embedded, no wordlist needed) |
+| C5 | **Smart common passwords** | Curated ~10,000 common passwords embedded in the binary (no wordlist needed) |
 | C6 | **Numeric mask attack** | 8-digit patterns common in ISP-issued routers |
 | C7 | **Word+number rules** | Hashcat rules combining dictionary words with numbers |
 | C8 | **Online brute force** | wpa_supplicant PSK attempts (no monitor mode needed) |
@@ -353,7 +278,7 @@ The smart-crack pipeline also runs dictionary, smart-brute, and (opt-in) full-br
 
 ---
 
-## External Tools
+## External tools
 
 nowifi works out of the box for many techniques. External tools are optional and unlock tunnel and cracking capabilities. Download them while you are online.
 
@@ -377,12 +302,14 @@ nowifi tools -d
 | hcxdumptool | PMKID/handshake capture | `brew install hcxdumptool` |
 | hcxpcapngtool | Convert captures for hashcat | `brew install hcxtools` |
 | reaver | WPS Pixie-Dust/PIN attacks | `brew install reaver` |
+| bully | WPS Pixie-Dust/PIN attacks (Linux) | `apt install bully`, or build from [kimocoder/bully](https://github.com/kimocoder/bully) |
+| ntpescape | NTP tunnel (#18) | build from source: `git clone https://github.com/evallen/ntpescape.git && cd ntpescape && make build` |
+
+`nowifi preflight` and `nowifi tools` show exactly which of these are missing on your machine and what each one unlocks.
 
 ### Antivirus false positives (chisel, hysteria, cloudflared)
 
 These tools are legitimate FOSS tunneling utilities, but several antivirus engines classify them as **HackTool / PUA** (potentially unwanted application) — not a virus, not a trojan, but a dual-use tool also seen in real attack chains (CISA AA22-216A, AA23-129A flagged chisel use by ransomware groups).
-
-What you may see:
 
 | Engine | Verdict | Severity |
 |---|---|---|
@@ -408,15 +335,13 @@ shasum -a 256 ~/.nowifi/bin/cloudflared  # compare to github.com/cloudflare/clou
 2. Whitelist by SHA-256 in your AV (preferred, narrow exception). Generic path-whitelisting `~/.nowifi/bin/*` is also acceptable.
 3. If the SHA-256 does **not** match the upstream release, do **not** whitelist — re-run `nowifi tools -d` to re-download, or report a supply-chain concern in [SECURITY.md](SECURITY.md).
 
-These tools are not malware. They are the same binaries used by network engineers, pentesters, and remote-access tooling worldwide. Treat the AV verdict as informational, not a stop-the-line signal.
-
 ---
 
-## Tunnel Server Setup
+## Tunnel server setup
 
 Some techniques work without a server (CNA spoof, MAC rotate, etc.). Tunnel-based bypasses need a server you control outside the portal's network.
 
-### Quickest: Cloudflare Workers (Free)
+### Quickest: Cloudflare Workers (free)
 
 ```bash
 nowifi server create
@@ -427,8 +352,8 @@ The generated Worker URL includes a `nowifi_token` query parameter. Keep that
 full URL in your nowifi config; tokenless Worker URLs are rejected to avoid
 leaving an open public proxy on your Cloudflare account.
 
-nowifi currently uses this Worker only to report a finding (#17). For working
-traffic, use a VPS or a self-hosted server.
+nowifi currently uses this Worker only to report a finding (#17). Working
+traffic needs something stronger: a VPS or a self-hosted server.
 
 ### VPS (DigitalOcean / Hetzner)
 
@@ -441,7 +366,7 @@ The VPS gets its own credential and pinned certificate, and the connection
 details are saved to your configuration. `--ttl 24h` stops the chisel services
 after 24 hours, but the VPS keeps running until you destroy it.
 
-### Your Own Server
+### Your own server
 
 ```bash
 # On your server:
@@ -451,7 +376,7 @@ AUTH=user:long-random-password chisel server --socks5 --port 443
 sudo nowifi -t https://user:long-random-password@your-server.example.com
 ```
 
-### HTTP/3-ALPN Tunnel Server (#22, pure-Go, no external binary)
+### HTTP/3-ALPN tunnel server (#22, pure-Go, no external binary)
 
 ```bash
 # On your server (once):
@@ -470,6 +395,8 @@ Every built-in server mode requires the credential and refuses to forward to pri
 
 Technique #21 (DoQ) connects to a public resolver (default `dns.adguard.com:853`), so no infrastructure is required. Same for #19 (DoH — Cloudflare/Google). Both report findings only.
 
+Additional tunnel options on the main command: `--http3-server` (#22), `--doq-server` (#21), `--ech-server --ech-config-list` (#24), `--masque-server` (#27), `--wt-server` (#28), `--h2-proxy` (#29), `--sse-server` (#30), `--grpc-server` (#31), `--connectip-server` (#32).
+
 ---
 
 ## Recipes
@@ -479,25 +406,52 @@ Hands-on guides for specific scenarios:
 - [VPN over Cloudflare Quick Tunnel](docs/recipes/vpn-over-quick-tunnel.md) — carry a VPN through a TCP-only captive portal using zero-config UDP (`nowifi server create -p cloudflare-quick --udp`), plus four alternative strategies (chisel-legacy, OpenVPN TCP, wstunnel, Tailscale/ZeroTier).
 
 See [`CHANGELOG.md`](CHANGELOG.md) for the full release history.
-Security-sensitive changes should also use the
-[`SECURITY.md`](SECURITY.md) policy and
-[`docs/SECURITY-REGRESSION-CHECKLIST.md`](docs/SECURITY-REGRESSION-CHECKLIST.md).
+Security-sensitive changes should also follow the
+[`SECURITY.md`](SECURITY.md) policy and the
+[`docs/SECURITY-REGRESSION-CHECKLIST.md`](docs/SECURITY-REGRESSION-CHECKLIST.md) before each release merges; review it, not just the diff.
 
 ---
 
-## Architecture (Go)
+## Development
+
+### Build from source
+
+```bash
+git clone https://github.com/MikkoParkkola/nowifi.git
+cd nowifi
+make build
+make test-short
+make ci
+sudo install -m 0755 bin/nowifi /usr/local/bin/nowifi  # optional
+```
+
+Requires Go 1.26+. The macOS menubar (`nowifi menubar`) needs CGO, so it is
+only included in native macOS source builds; release binaries hide it.
+
+### macOS app bundle
+
+```bash
+make macos-app
+open dist/Nowifi.app
+```
+
+The app contains nowifi, its fixed privileged helper, a native menubar launcher, and the embedded local dashboard. It supports readiness checks, Wi-Fi selection, passive recovery, per-method approval, and network reset. The make target builds an unsigned development bundle; it does not download a frontend or require Xcode. Release builds publish the same bundle as `Nowifi.app.tar.gz` on GitHub Releases and as the Homebrew cask.
+
+On macOS, choose **Set up macOS network permissions** in the dashboard, or run `sudo nowifi privilege install` while online. macOS requests administrator approval. The helper exposes only scanning, joining, passive recovery, proxy settings, and cleanup; it does not execute caller-supplied shell commands. Remove it with `sudo nowifi privilege uninstall`.
+
+### Architecture (Go)
 
 ```
 cmd/nowifi/main.go         Entry point
 internal/
-  cli/                     Cobra commands (audit, diagnose, crack, tools, ...)
+  cli/                     Cobra commands (audit, diagnose, crack, watch, portal, status, update, ...)
   detect/                  Portal detection: canary URLs, DNS hijack, vendor fingerprinting
   probe/                   Leak enumeration: DNS, ICMP, IPv6, HTTPS, QUIC, NTP, DoH, ports
   bypass/                  39 portal techniques, feasibility-filtered and risk-ranked
   techniques/              Technique registry, safety, and risk labels
   forensics/, failreport/  Forensic capture and private queued failure reports
-  telemetry/               Opt-in anonymous telemetry
-  crack/                   WPA cracking: PMKID, handshake, hashcat, WPS, smart crack
+  telemetry/               Opt-in anonymous telemetry + community rankings fetch
+  crack/                   WPA cracking: PMKID, handshake, hashcat, WPS, embedded wordlist
   tunnel/                  Tunnel management: chisel, iodine, hans, hysteria
   platform/                OS abstraction: macOS (darwin.go) / Linux (linux.go)
   report/                  Terminal, markdown, and JSON report generation
@@ -508,14 +462,20 @@ internal/
   guard/                   State restoration on exit (MAC, proxy, routes, TTL, firewall)
   discover/                WiFi network scanning
   portal/                  Auto-login to known portal types
+  portalcred/              Stored portal credentials, keyed by network digest
   inflight/                Airline portal intelligence: 7 provider profiles, 40+ airlines
   score/                   WiFi network scoring (A-F grade)
   ui/                      Web dashboard + menubar app
 ```
 
+Command help is generated into `docs/REFERENCE.md`; run `make docs` after
+changing any command's help text. Release automation lives in
+[`.github/workflows/release.yml`](.github/workflows/release.yml), and the
+Homebrew formula and cask live in [`homebrew/`](homebrew/).
+
 ---
 
-## Responsible Use
+## Responsible use
 
 This tool is for **authorized security assessments** of captive portal implementations.
 
@@ -528,7 +488,7 @@ The authors accept no liability for misuse. This tool is published for defensive
 
 ---
 
-## More Tools
+## More tools
 
 | Tool | What it does |
 |------|-------------|

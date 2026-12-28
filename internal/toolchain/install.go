@@ -96,7 +96,7 @@ func PlanInstall(platform, passwordFile, offlineBundle string, lookPath func(str
 		return plan, fmt.Errorf("no supported package manager found for %s (tried %s); missing system tools: %s", platform, strings.Join(managers, ", "), strings.Join(systemInstallToolNames(), ", "))
 	}
 	plan.Packages = packageCatalog(plan.PackageManager)
-	plan.Unavailable = append(plan.Unavailable, "ntpescape (no verified package/download source; install from https://github.com/evallen/ntpescape while online)")
+	plan.Unavailable = append(plan.Unavailable, "ntpescape (no published release binaries; install while online: git clone https://github.com/evallen/ntpescape.git && cd ntpescape && make build)")
 	if plan.PackageManager == "brew" {
 		plan.Unavailable = append(plan.Unavailable, "bully (no supported Homebrew package; use a local package if available)")
 	}

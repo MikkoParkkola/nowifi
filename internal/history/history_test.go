@@ -133,6 +133,39 @@ func TestScorePrefersRecentSuccessAndPenalizesFailure(t *testing.T) {
 	}
 }
 
+func TestEntriesRoundTripsOldestFirst(t *testing.T) {
+	useTempHistory(t)
+	key := NetworkKey("ssid", "bssid", "gateway")
+	if err := Record(key, "ipv6_bypass", "execution", true, time.Second); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	if err := Record(key, "chisel_tunnel", "verified", false, 2*time.Second); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	entries := Entries()
+	if len(entries) != 2 {
+		t.Fatalf("Entries() = %d items, want 2", len(entries))
+	}
+	// The stored key must be the digest, never the raw SSID.
+	if entries[0].NetworkKey != key || strings.Contains(entries[0].NetworkKey, "ssid") {
+		t.Fatalf("Entries() leaked or corrupted the network key: %q", entries[0].NetworkKey)
+	}
+	if entries[0].Method != "ipv6_bypass" || !entries[0].Success || entries[0].ElapsedMS != 1000 {
+		t.Fatalf("first entry = %+v", entries[0])
+	}
+	if entries[1].Method != "chisel_tunnel" || entries[1].Success || entries[1].Stage != "verified" {
+		t.Fatalf("second entry = %+v", entries[1])
+	}
+	if !entries[0].RecordedAt.Equal(time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)) {
+		t.Fatalf("RecordedAt = %v, want the injected clock", entries[0].RecordedAt)
+	}
+	// A returned copy: mutating it must not corrupt the store.
+	entries[0].Method = "mutated"
+	if again := Entries(); again[0].Method != "ipv6_bypass" {
+		t.Fatalf("Entries() aliased the store: %q", again[0].Method)
+	}
+}
+
 func TestMalformedHistoryIsNeutralAndRecoverable(t *testing.T) {
 	useTempHistory(t)
 	key := NetworkKey("ssid", "bssid", "gateway")

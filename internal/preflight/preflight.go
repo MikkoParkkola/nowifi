@@ -48,14 +48,24 @@ type Capability struct {
 }
 
 var (
-	goos              = runtime.GOOS
-	isPrivileged      = privileged
-	listTools         = toolchain.ListTools
-	loadConfig        = config.Load
-	monitorSupported  = monitor.CheckSupport
-	monitorInterfaces = monitor.FindInterfaces
-	otherInterfaces   = alternateInterfaces
+	goos               = runtime.GOOS
+	isPrivileged       = privileged
+	listTools          = toolchain.ListTools
+	loadConfig         = config.Load
+	monitorSupported   = monitor.CheckSupport
+	monitorInterfaces  = monitor.FindInterfaces
+	monitorUSBAdapters = monitor.USBAdapters
+	otherInterfaces    = alternateInterfaces
 )
+
+// usbVendorBrands maps normalized USB vendor IDs to human-readable brand
+// names for the known monitor-mode chipsets.
+var usbVendorBrands = map[string]string{
+	"0bda": "Realtek",
+	"0cf3": "Atheros",
+	"0e8d": "MediaTek",
+	"148f": "Ralink",
+}
 
 // Assess inspects only local configuration, executable lookup paths, network
 // interface metadata, and monitor-mode support. It never contacts an endpoint.
@@ -107,8 +117,13 @@ func Assess(iface string) Report {
 		iface = cfg.Interface
 	}
 
+	monitorCapabilityResult := monitorCapability(iface)
+	report.Capabilities = append(report.Capabilities, monitorCapabilityResult)
+	if (monitorCapabilityResult.Status == StatusUnsupported || monitorCapabilityResult.Status == StatusSetupRequired) &&
+		(goos == "darwin" || goos == "linux") {
+		report.Capabilities = append(report.Capabilities, adapterCapability())
+	}
 	report.Capabilities = append(report.Capabilities,
-		monitorCapability(iface),
 		alternateCapability(iface),
 		endpointCapability("ssh_endpoint", "SSH endpoint", cfg.SSHServer != "",
 			"Configure an SSH server before going offline to enable SSH dynamic forwarding."),
@@ -180,6 +195,49 @@ func monitorCapability(iface string) Capability {
 		capability.Action = "Select " + alternates[0] + " for monitor mode after verifying adapter support. " + installAction
 	}
 	return capability
+}
+
+// adapterCapability reports whether a USB Wi-Fi adapter with a chipset known
+// to support monitor mode is attached, so users whose built-in radio cannot
+// enter monitor mode get concrete hardware guidance. It runs only when the
+// monitor-mode capability did not come back ready.
+func adapterCapability() Capability {
+	capability := Capability{ID: "monitor_adapter", Name: "Monitor-mode adapter"}
+	adapters := monitorUSBAdapters()
+	if len(adapters) == 0 {
+		capability.Status = StatusSetupRequired
+		capability.Summary = "No USB monitor-mode adapter detected."
+		capability.Action = "Look for Realtek RTL8812AU/BU, Atheros AR9271, MediaTek MT7612U, or Ralink RT5372/RT5370/RT5572; any adapter with one of these chipsets supports monitor mode. Searching product listings for \"RTL8812AU\" is a reliable shortcut."
+		return capability
+	}
+	names := make([]string, 0, len(adapters))
+	seen := make(map[string]bool, len(adapters))
+	for _, adapter := range adapters {
+		name := strings.TrimSpace(adapterBrand(adapter) + " " + adapter.Chipset)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	capability.Status = StatusSetupRequired
+	if len(names) == 1 {
+		capability.Summary = "Detected USB Wi-Fi adapter: " + names[0] + "."
+	} else {
+		capability.Summary = "Detected USB Wi-Fi adapters: " + strings.Join(names, ", ") + "."
+	}
+	capability.Action = "Enable monitor mode on the adapter, then select it with --interface for capture methods."
+	return capability
+}
+
+// adapterBrand maps a detected adapter's vendor ID to a human-readable brand
+// name, or "" when the vendor is not one of the known chipset vendors.
+func adapterBrand(adapter monitor.USBAdapter) string {
+	vendor := strings.ToLower(strings.TrimSpace(adapter.Vendor))
+	if brand, ok := usbVendorBrands[strings.TrimPrefix(vendor, "0x")]; ok {
+		return brand
+	}
+	return ""
 }
 
 func alternateCapability(iface string) Capability {

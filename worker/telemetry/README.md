@@ -32,6 +32,32 @@ cd worker/telemetry
 wrangler deploy
 ```
 
+## Cron rankings
+
+A daily cron (03:17 UTC, `[triggers]` in `wrangler.toml`) queries AE for the
+last 7 days, aggregates wins/attempts per technique, and stores the result in
+the `RANKINGS` KV namespace under `rankings.json`. `/rankings` serves that
+object, or a static baseline if nothing has been written yet.
+
+Required secrets/vars:
+```bash
+wrangler secret put AE_SQL_TOKEN   # Analytics Engine SQL read token
+# CF_ACCOUNT_ID is set as a plain var in the Cloudflare dashboard
+```
+
+Payload schema (both baseline and cron-written):
+```json
+{
+  "version": 1735,
+  "order": ["warp_tunnel", "portal_relay"],
+  "win_rates": {"warp_tunnel": 0.83},
+  "updated": "2026-12-28T03:17:00.000Z"
+}
+```
+`version` is unix seconds at aggregation time; `order` lists techniques by
+wins (ties broken by attempts), only techniques with >= 20 attempts included;
+`updated` is the ISO timestamp.
+
 ## Querying
 
 Cloudflare Analytics Engine SQL:

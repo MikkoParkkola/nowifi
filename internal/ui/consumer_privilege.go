@@ -101,6 +101,7 @@ func (s *dashboardServer) handlePrivilegeInstall(w http.ResponseWriter, r *http.
 		}
 		state.Preflight = preflight.Assess(dashboardInterface)
 		state.mu.Unlock()
+		refreshWizard()
 	}()
 	w.WriteHeader(http.StatusAccepted)
 	_, _ = io.WriteString(w, `{"ok":true}`)

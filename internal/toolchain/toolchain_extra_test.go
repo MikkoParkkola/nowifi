@@ -316,6 +316,29 @@ func TestRegistry_URLsContainPlaceholders(t *testing.T) {
 	}
 }
 
+// Every downloadable tool must carry a verifiable SHA-256 for all four
+// supported platforms; a missing or malformed checksum would make the
+// verified downloader reject its own registry entry.
+func TestRegistry_ChecksumsAllPlatforms(t *testing.T) {
+	platforms := []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64"}
+	for name, info := range tools {
+		if len(info.Checksums) == 0 {
+			t.Errorf("tool %s has no checksums", name)
+			continue
+		}
+		for _, platform := range platforms {
+			got, ok := info.Checksums[platform]
+			if !ok {
+				t.Errorf("tool %s missing checksum for %s", name, platform)
+				continue
+			}
+			if len(got) != 64 {
+				t.Errorf("tool %s checksum for %s is not a 64-char hex SHA-256: %q", name, platform, got)
+			}
+		}
+	}
+}
+
 func TestSystemTools_AllNonEmpty(t *testing.T) {
 	for name, hint := range systemTools {
 		if name == "" {

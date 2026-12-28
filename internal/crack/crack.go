@@ -68,6 +68,12 @@ const (
 	SmartCrackM Method = "smart_crack"
 )
 
+// Methods returns every supported WPA cracking method, in preference order.
+// Exported for the telemetry capability list (cmd/genusage).
+func Methods() []Method {
+	return []Method{PMKID, Handshake, Hashcat, Dictionary, WPSPixie, WPSPin, OnlineBrute, SmartCrackM}
+}
+
 // WifiTarget represents a WiFi network identified during scanning.
 type WifiTarget struct {
 	SSID       string   `json:"ssid"`

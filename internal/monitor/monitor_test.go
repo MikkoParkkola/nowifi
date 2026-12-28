@@ -4,6 +4,7 @@
 package monitor
 
 import (
+	"fmt"
 	"regexp"
 	"runtime"
 	"strings"
@@ -559,4 +560,226 @@ func TestGetPhyForInterface_NonExistent(t *testing.T) {
 	if phy != "" {
 		t.Errorf("getPhyForInterface(nonexistent) = %q, want empty", phy)
 	}
+}
+
+// ---------------------------------------------------------------------------
+// USB adapter detection
+// ---------------------------------------------------------------------------
+
+const usbProfilerFixture = `{
+  "SPUSBDataType" : [
+    {
+      "_name" : "USB31Bus",
+      "_items" : [
+        {
+          "_name" : "4-Port USB 3.0 Hub",
+          "_items" : [
+            {
+              "_name" : "Keyboard",
+              "vendor_id" : "0x05ac",
+              "product_id" : "0x0220"
+            },
+            {
+              "_name" : "RTL8812BU WiFi Adapter",
+              "vendor_id" : "0x0bda",
+              "product_id" : "0xb812"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}`
+
+const usbProfilerNamesFixture = `{
+  "SPUSBDataType" : [
+    {
+      "_name" : "USB Bus",
+      "_items" : [
+        {
+          "_name" : "Keyboard",
+          "vendor_id" : "0x05ac",
+          "product_id" : "0x0220"
+        },
+        {
+          "_name" : "mediaTek MT7612U wireless adapter",
+          "vendor_id" : "0x1234",
+          "product_id" : "0x5678"
+        },
+        {
+          "_name" : "Alfa AWUS036ACH rtl8812au",
+          "vendor_id" : "0x9999",
+          "product_id" : "0x0001"
+        },
+        {
+          "_name" : "Generic WLAN Dongle",
+          "vendor_id" : "0x9999",
+          "product_id" : "0x0002"
+        }
+      ]
+    }
+  ]
+}`
+
+func TestParseUSBAdaptersDarwin(t *testing.T) {
+	adapters := parseUSBAdaptersDarwin([]byte(usbProfilerFixture))
+	if len(adapters) != 1 {
+		t.Fatalf("parseUSBAdaptersDarwin found %d adapters, want 1: %+v", len(adapters), adapters)
+	}
+	got := adapters[0]
+	if got.Vendor != "0x0bda" {
+		t.Errorf("Vendor = %q, want %q", got.Vendor, "0x0bda")
+	}
+	if got.Product != "RTL8812BU WiFi Adapter" {
+		t.Errorf("Product = %q, want %q", got.Product, "RTL8812BU WiFi Adapter")
+	}
+	if got.Chipset != "RTL8812BU" {
+		t.Errorf("Chipset = %q, want RTL8812BU", got.Chipset)
+	}
+}
+
+func TestParseUSBAdaptersDarwin_MalformedJSON(t *testing.T) {
+	if adapters := parseUSBAdaptersDarwin([]byte("not json")); adapters != nil {
+		t.Errorf("malformed JSON yielded %v, want nil", adapters)
+	}
+}
+
+func TestParseUSBAdaptersDarwin_NameMatching(t *testing.T) {
+	adapters := parseUSBAdaptersDarwin([]byte(usbProfilerNamesFixture))
+	if len(adapters) != 2 {
+		t.Fatalf("found %d adapters, want 2: %+v", len(adapters), adapters)
+	}
+	chipsets := make(map[string]bool, len(adapters))
+	for _, adapter := range adapters {
+		chipsets[adapter.Chipset] = true
+	}
+	if !chipsets["MT7612U"] || !chipsets["RTL8812AU"] {
+		t.Errorf("name matching missed chipsets, got %v", chipsets)
+	}
+	if chipsets["RTL8812BU"] {
+		t.Errorf("keyboard and generic dongle must not match a chipset, got %v", chipsets)
+	}
+}
+
+func TestParseUSBAdaptersLinux(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		want   []USBAdapter
+	}{
+		{
+			name: "atheros ar9271 among other devices",
+			output: "Bus 001 Device 004: ID 0cf3:9271 Atheros Communications, Inc. AR9271 802.11n\n" +
+				"Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub\n",
+			want: []USBAdapter{
+				{Vendor: "0cf3", Product: "Atheros Communications, Inc. AR9271 802.11n", Chipset: "AR9271"},
+			},
+		},
+		{
+			name:   "ralink rt5370 without description",
+			output: "Bus 002 Device 003: ID 148f:5370\n",
+			want:   []USBAdapter{{Vendor: "148f", Product: "", Chipset: "RT5370"}},
+		},
+		{
+			name:   "realtek rtlsdu id no match",
+			output: "Bus 001 Device 005: ID 0bda:2838 Realtek RTL2838UHIDIR\n",
+			want:   nil,
+		},
+		{
+			name:   "no known chipset",
+			output: "Bus 001 Device 002: ID 8087:0026 Intel Corp.\n",
+			want:   nil,
+		},
+		{
+			name:   "malformed lines ignored",
+			output: "garbage line\nID zzzz:dddd nope\n",
+			want:   nil,
+		},
+		{
+			name:   "empty output",
+			output: "",
+			want:   nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := parseUSBAdaptersLinux(tt.output)
+			if len(got) != len(tt.want) {
+				t.Fatalf("got %d adapters %+v, want %d", len(got), got, len(tt.want))
+			}
+			for i := range tt.want {
+				if got[i] != tt.want[i] {
+					t.Errorf("adapter[%d] = %+v, want %+v", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestMatchChipset(t *testing.T) {
+	tests := []struct {
+		name      string
+		vendorID  string
+		productID string
+		prodName  string
+		want      string
+		wantOK    bool
+	}{
+		{name: "id with 0x prefix", vendorID: "0x0bda", productID: "0x8812", prodName: "Unknown dongle", want: "RTL8812AU", wantOK: true},
+		{name: "id without prefix", vendorID: "0cf3", productID: "9271", prodName: "", want: "AR9271", wantOK: true},
+		{name: "uppercase ids", vendorID: "0BDA", productID: "B812", prodName: "", want: "RTL8812BU", wantOK: true},
+		{name: "mediatek alt id", vendorID: "0e8d", productID: "7612", prodName: "", want: "MT7612U", wantOK: true},
+		{name: "unknown id matching name", vendorID: "0x1234", productID: "0x5678", prodName: "MT7612U Wireless", want: "MT7612U", wantOK: true},
+		{name: "case-insensitive name", vendorID: "", productID: "", prodName: "alfa rt5372 adapter", want: "RT5372", wantOK: true},
+		{name: "specific name beats generic", vendorID: "", productID: "", prodName: "RTL8812BU WiFi", want: "RTL8812BU", wantOK: true},
+		{name: "no match", vendorID: "0x05ac", productID: "0x0220", prodName: "Keyboard", want: "", wantOK: false},
+		{name: "empty everything", vendorID: "", productID: "", prodName: "", want: "", wantOK: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := matchChipset(tt.vendorID, tt.productID, tt.prodName)
+			if ok != tt.wantOK || got != tt.want {
+				t.Errorf("matchChipset(%q, %q, %q) = (%q, %v), want (%q, %v)",
+					tt.vendorID, tt.productID, tt.prodName, got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestUSBAdapters_InjectableOutput(t *testing.T) {
+	oldGoos, oldList := usbGoos, usbListOutput
+	t.Cleanup(func() { usbGoos, usbListOutput = oldGoos, oldList })
+
+	t.Run("linux lsusb output", func(t *testing.T) {
+		usbGoos = "linux"
+		usbListOutput = func() ([]byte, error) {
+			return []byte("Bus 001 Device 004: ID 148f:5372 Ralink Technology, Corp. RT5372\n"), nil
+		}
+		got := USBAdapters()
+		if len(got) != 1 || got[0].Chipset != "RT5372" {
+			t.Fatalf("USBAdapters() = %+v, want one RT5372 adapter", got)
+		}
+		if got[0].Vendor != "148f" {
+			t.Errorf("Vendor = %q, want 148f", got[0].Vendor)
+		}
+	})
+
+	t.Run("darwin profiler json", func(t *testing.T) {
+		usbGoos = "darwin"
+		usbListOutput = func() ([]byte, error) {
+			return []byte(usbProfilerFixture), nil
+		}
+		got := USBAdapters()
+		if len(got) != 1 || got[0].Chipset != "RTL8812BU" || got[0].Vendor != "0x0bda" {
+			t.Fatalf("USBAdapters() = %+v, want one RTL8812BU adapter with vendor 0x0bda", got)
+		}
+	})
+
+	t.Run("probe error yields no adapters", func(t *testing.T) {
+		usbGoos = "linux"
+		usbListOutput = func() ([]byte, error) { return nil, fmt.Errorf("probe failed") }
+		if got := USBAdapters(); got != nil {
+			t.Errorf("USBAdapters() = %v with probe error, want nil", got)
+		}
+	})
 }
