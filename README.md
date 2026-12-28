@@ -18,6 +18,12 @@ One probe. Informed choices. 47 techniques. Local changes are restored on exit.
 <p align="center">
   <img src="docs/images/nowifi-dashboard.webp" alt="nowifi consumer dashboard with network selection, readiness checks, and informed bypass approval" width="800">
 </p>
+<p align="center">
+  <img src="screenshot.png" alt="nowifi CLI dashboard probing a captive portal: system state, probe results, and the bypass log in one screen" width="800">
+</p>
+<p align="center">
+  <img src="demo.gif" alt="nowifi session from first probe to connected, with bypass progress and reconnect on session drop" width="700">
+</p>
 
 `nowifi` is an offline-prepared **captive portal bypass and Wi-Fi password recovery tool for macOS and Linux**. Use the native macOS app or the CLI for hotel, airport, cafe, and inflight Wi-Fi. It probes once, selects feasible methods from 39 portal techniques, and explains each active attempt before asking your approval. A successful proxy is configured automatically. `Ctrl+C` restores local network changes.
 
