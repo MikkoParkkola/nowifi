@@ -6,7 +6,7 @@ Thanks for your interest in contributing to nowifi.
 
 ```bash
 git clone https://github.com/MikkoParkkola/nowifi.git
-cd nowifi/go
+cd nowifi
 go build ./...
 go test ./...
 make lint
@@ -16,7 +16,7 @@ make lint
 
 ### Prerequisites
 
-- Go 1.22+
+- Go 1.26+
 - macOS or Linux
 - For testing bypass techniques: a WiFi interface and a captive portal network
 
@@ -25,15 +25,15 @@ make lint
 ```
 cmd/nowifi/          Entry point
 internal/
-  bypass/            19 bypass techniques (split by category)
-    detect/            Portal detection + vendor fingerprinting
-    probe/             Pre-auth leak enumeration
-    platform/          OS abstraction (darwin.go / linux.go)
-    inflight/          Airline portal intelligence profiles
-    crack/             WPA cracking pipeline
-    tunnel/            Tunnel management (chisel, iodine, hans, etc.)
-    guard/             State restoration on exit
-    ...
+  bypass/            35 portal techniques (split by category)
+  detect/            Portal detection + vendor fingerprinting
+  probe/             Pre-auth leak enumeration
+  platform/          OS abstraction (darwin.go / linux.go)
+  inflight/          Airline portal intelligence profiles
+  crack/             WPA cracking pipeline
+  tunnel/            Tunnel management (chisel, iodine, hans, etc.)
+  guard/             State restoration on exit
+  ...
 ```
 
 ### Running Tests
@@ -61,10 +61,11 @@ go test ./internal/bypass/...    # Single package
    - `bypass_portal.go` — Portal manipulation (CNA spoof, JS bypass, creds)
    - `bypass_mac.go` — MAC/DHCP (clone, rotate)
    - `bypass_tunnel.go` — Tunnel-based (DNS, ICMP, QUIC, CF Workers, NTP, DoH)
-2. Add the Method constant in `bypass.go`
-3. Add the technique to the ordered list in `RunBypasses`
-4. Add tests in `bypass_test.go`
-5. Update README.md technique table
+2. Add the ID and metadata in `internal/techniques/techniques.go` and the Method constant in `bypass.go`
+3. Add the runner to `techniqueRunnerByMethod` in `bypass.go`. Mark observation-only or opt-in techniques in `internal/techniques/policy.go`
+4. Record network changes through `Config.State` so they are restored on exit
+5. Add tests in `bypass_test.go`
+6. Update README.md technique table
 
 ### Adding an Airline Profile
 

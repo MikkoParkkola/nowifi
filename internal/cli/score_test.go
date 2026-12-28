@@ -146,7 +146,7 @@ func TestWriteOutput_ToFile(t *testing.T) {
 	defer func() { diagnoseOutput = origOutput }()
 
 	diagnoseOutput = outFile
-	writeOutput("# Report\n\nTest content")
+	_ = writeOutput("# Report\n\nTest content")
 
 	data, err := os.ReadFile(outFile)
 	if err != nil {
@@ -163,7 +163,7 @@ func TestWriteOutput_EmptyPath(t *testing.T) {
 
 	diagnoseOutput = ""
 	// Should print to stdout without panicking.
-	writeOutput("test")
+	_ = writeOutput("test")
 }
 
 func TestWriteOutput_BadPath(t *testing.T) {
@@ -172,7 +172,9 @@ func TestWriteOutput_BadPath(t *testing.T) {
 
 	diagnoseOutput = "/nonexistent/directory/file.txt"
 	// Should not panic even on write error.
-	writeOutput("test content")
+	if err := writeOutput("test content"); err == nil {
+		t.Error("expected an error for an unwritable path")
+	}
 }
 
 func TestWriteOrPrint_BadPath(t *testing.T) {

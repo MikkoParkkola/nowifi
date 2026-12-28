@@ -12,8 +12,8 @@ import (
 
 func TestDefaults(t *testing.T) {
 	cfg := Defaults()
-	if cfg.Interface != "en0" {
-		t.Errorf("default Interface = %q, want en0", cfg.Interface)
+	if cfg.Interface != "" {
+		t.Errorf("default Interface = %q, want empty (auto-detect)", cfg.Interface)
 	}
 	if !cfg.Stealth {
 		t.Error("default Stealth should be true")
@@ -55,8 +55,8 @@ func TestLoadMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v, want nil (missing file = defaults)", err)
 	}
-	if cfg.Interface != "en0" {
-		t.Errorf("Interface = %q, want en0 (default)", cfg.Interface)
+	if cfg.Interface != "" {
+		t.Errorf("Interface = %q, want empty (auto-detect) (default)", cfg.Interface)
 	}
 }
 
@@ -226,8 +226,8 @@ func TestLoadCorruptedJSON(t *testing.T) {
 		t.Fatal("Load() should return error for corrupted JSON")
 	}
 	// Should still return defaults.
-	if cfg.Interface != "en0" {
-		t.Errorf("Interface = %q, want en0 (default on error)", cfg.Interface)
+	if cfg.Interface != "" {
+		t.Errorf("Interface = %q, want empty (auto-detect) (default on error)", cfg.Interface)
 	}
 }
 
@@ -249,8 +249,8 @@ func TestLoadReadError(t *testing.T) {
 		t.Fatal("Load() should return error when config.json is a directory")
 	}
 	// Should still return defaults.
-	if cfg.Interface != "en0" {
-		t.Errorf("Interface = %q, want en0 (default on error)", cfg.Interface)
+	if cfg.Interface != "" {
+		t.Errorf("Interface = %q, want empty (auto-detect) (default on error)", cfg.Interface)
 	}
 }
 
@@ -359,5 +359,15 @@ func TestCacheInvalidation(t *testing.T) {
 	if cfg2.Interface != "wlan1" {
 		// Save() updates the cache too, so this should be wlan1.
 		t.Errorf("cached config should be wlan1 after Save, got %q", cfg2.Interface)
+	}
+}
+
+func TestDirUsesInvokingUserUnderSudo(t *testing.T) {
+	orig := lookupInvokingUser
+	defer func() { lookupInvokingUser = orig }()
+	home := t.TempDir()
+	lookupInvokingUser = func() (invokingUser, bool) { return invokingUser{home: home, uid: os.Getuid(), gid: os.Getgid()}, true }
+	if got := Dir(); got != filepath.Join(home, ".nowifi") {
+		t.Fatalf("Dir() = %q, want invoking user's directory", got)
 	}
 }

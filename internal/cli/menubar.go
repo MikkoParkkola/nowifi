@@ -20,11 +20,11 @@ var menubarCmd = &cobra.Command{
 	Long: `Launch the macOS system tray (menubar) application.
 
 Shows a "NW" icon in the macOS menu bar with quick actions:
-  - Run Audit
+  - Check Connection
   - Diagnose
   - Probe Only
   - Open Dashboard (web browser)
-  - Reset Network
+  - Clear Results
   - Quit
 
 The web dashboard also starts on the configured port.
@@ -39,6 +39,7 @@ func init() {
 func runMenubar(cmd *cobra.Command, args []string) {
 	fmt.Printf("\nnowifi v%s -- Menubar + Dashboard\n\n", version)
 
+	ui.SetInterface(flagInterface)
 	// Start the web dashboard in the background.
 	go func() {
 		if err := ui.Serve(menubarPort); err != nil {

@@ -32,6 +32,7 @@ import (
 
 // ConnectIPServer is a CONNECT-IP tunnel server.
 type ConnectIPServer struct {
+	policy   serverPolicy
 	h3Server *http3.Server
 	ln       *quic.Listener
 	addr     string
@@ -42,6 +43,10 @@ type ConnectIPServer struct {
 
 // ListenConnectIP starts a CONNECT-IP tunnel server.
 func ListenConnectIP(cfg HTTP3ServerConfig) (*ConnectIPServer, error) {
+	policy, err := newServerPolicy(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Listen == "" {
 		cfg.Listen = "0.0.0.0:443"
 	}
@@ -80,8 +85,9 @@ func ListenConnectIP(cfg HTTP3ServerConfig) (*ConnectIPServer, error) {
 	}
 
 	srv := &ConnectIPServer{
-		ln:   ln,
-		addr: udpConn.LocalAddr().String(),
+		policy: policy,
+		ln:     ln,
+		addr:   udpConn.LocalAddr().String(),
 	}
 	srv.nextIP.Store(1) // first session → 10.73.1.0/24
 
@@ -89,7 +95,7 @@ func ListenConnectIP(cfg HTTP3ServerConfig) (*ConnectIPServer, error) {
 	mux.HandleFunc("/", srv.handleConnectIP)
 
 	srv.h3Server = &http3.Server{
-		Handler:         mux,
+		Handler:         policy.requireAuth(mux),
 		EnableDatagrams: true,
 	}
 
@@ -214,6 +220,9 @@ func (s *ConnectIPServer) handleConnectIP(w http.ResponseWriter, r *http.Request
 				return
 			}
 			if len(dgram) < 2 || dgram[0] != 0x00 {
+				continue
+			}
+			if !s.policy.allowPacket(dgram[1:]) {
 				continue
 			}
 			if _, wErr := tun.Write(dgram[1:]); wErr != nil {

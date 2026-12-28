@@ -44,7 +44,7 @@ func TestClientLogf_NilLogger(t *testing.T) {
 // TestServerLogf_WithLogger exercises the non-nil Logger branch of Server.logf.
 func TestServerLogf_WithLogger(t *testing.T) {
 	var buf bytes.Buffer
-	s := &Server{Logger: log.New(&buf, "", 0)}
+	s := &Server{Token: testToken, Logger: log.New(&buf, "", 0)}
 	s.logf("hello %s", "world")
 	if !strings.Contains(buf.String(), "hello world") {
 		t.Errorf("expected log output to contain 'hello world', got: %q", buf.String())
@@ -54,7 +54,7 @@ func TestServerLogf_WithLogger(t *testing.T) {
 // TestClientLogf_WithLogger exercises the non-nil Logger branch of Client.logf.
 func TestClientLogf_WithLogger(t *testing.T) {
 	var buf bytes.Buffer
-	c := &Client{Logger: log.New(&buf, "", 0)}
+	c := &Client{Token: testToken, Logger: log.New(&buf, "", 0)}
 	c.logf("ping %d", 1)
 	if !strings.Contains(buf.String(), "ping 1") {
 		t.Errorf("expected log output to contain 'ping 1', got: %q", buf.String())
@@ -66,14 +66,14 @@ func TestClientLogf_WithLogger(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestClientOrigin_EmptyFallsBackToRemote(t *testing.T) {
-	c := &Client{RemoteURL: "ws://example.com/udp", OriginURL: ""}
+	c := &Client{Token: testToken, RemoteURL: "ws://example.com/udp", OriginURL: ""}
 	if got := c.origin(); got != "ws://example.com/udp" {
 		t.Errorf("origin() = %q, want RemoteURL", got)
 	}
 }
 
 func TestClientOrigin_ExplicitOriginUsed(t *testing.T) {
-	c := &Client{RemoteURL: "ws://example.com/udp", OriginURL: "ws://custom-origin/"}
+	c := &Client{Token: testToken, RemoteURL: "ws://example.com/udp", OriginURL: "ws://custom-origin/"}
 	if got := c.origin(); got != "ws://custom-origin/" {
 		t.Errorf("origin() = %q, want explicit OriginURL", got)
 	}
@@ -101,6 +101,7 @@ func TestMin_ReturnsSmaller(t *testing.T) {
 
 func TestServerServe_BadAddr(t *testing.T) {
 	s := &Server{
+		Token:     testToken,
 		HTTPAddr:  "999.999.999.999:1", // invalid address
 		UDPTarget: "127.0.0.1:1",
 		Logger:    silentLogger,
@@ -117,6 +118,7 @@ func TestServerServe_BadAddr(t *testing.T) {
 
 func TestClientStart_BadAddr(t *testing.T) {
 	c := &Client{
+		Token:         testToken,
 		UDPListenAddr: "999.999.999.999:1",
 		RemoteURL:     "ws://127.0.0.1:9999/udp",
 		Logger:        silentLogger,
@@ -134,6 +136,7 @@ func TestClientStart_BadAddr(t *testing.T) {
 func TestHandleWS_InvalidUDPTarget(t *testing.T) {
 	// Start a server with an unparseable UDP target so handleWS logs and returns.
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: "not-valid-udp::::::", // will fail ResolveUDPAddr
 		Logger:    silentLogger,
@@ -171,6 +174,7 @@ func TestHandleWS_InvalidUDPTarget(t *testing.T) {
 func TestHandleWS_DialUDPError(t *testing.T) {
 	var buf bytes.Buffer
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: "0.0.0.0:0", // resolves OK but DialUDP fails on macOS/Linux
 		Logger:    log.New(&buf, "", 0),
@@ -211,7 +215,7 @@ func TestHandleWS_WSWriteError(t *testing.T) {
 	echoAddr, echoStop := startEchoUDP(t)
 	defer echoStop()
 
-	srv := &Server{HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
+	srv := &Server{Token: testToken, HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
 	srvAddr, srvStop, err := srv.Serve()
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
@@ -220,6 +224,7 @@ func TestHandleWS_WSWriteError(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -263,6 +268,7 @@ func TestPump_ServerDropsConnection(t *testing.T) {
 	defer echoStop()
 
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: echoAddr,
 		Logger:    silentLogger,
@@ -274,6 +280,7 @@ func TestPump_ServerDropsConnection(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -298,7 +305,7 @@ func TestPump_ServerDropsConnection(t *testing.T) {
 	time.Sleep(80 * time.Millisecond)
 
 	// Restart server on the same address so the client can reconnect.
-	srv2 := &Server{HTTPAddr: srvAddr, UDPTarget: echoAddr, Logger: silentLogger}
+	srv2 := &Server{Token: testToken, HTTPAddr: srvAddr, UDPTarget: echoAddr, Logger: silentLogger}
 	_, srv2Stop, err := srv2.Serve()
 	if err != nil {
 		t.Fatalf("server2.Serve: %v", err)
@@ -329,6 +336,7 @@ func TestRunLoop_BackoffOnDialError(t *testing.T) {
 	badURL := "ws://127.0.0.1:1/udp" // port 1 is always closed on loopback
 
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     badURL,
 		OriginURL:     badURL,
@@ -364,6 +372,7 @@ func TestRunLoop_BackoffOnDialError(t *testing.T) {
 func TestRunLoop_StopDuringBackoff(t *testing.T) {
 	badURL := "ws://127.0.0.1:1/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     badURL,
 		OriginURL:     badURL,
@@ -398,7 +407,7 @@ func TestPump_StopBeforePeerKnown(t *testing.T) {
 	echoAddr, echoStop := startEchoUDP(t)
 	defer echoStop()
 
-	srv := &Server{HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
+	srv := &Server{Token: testToken, HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
 	srvAddr, srvStop, err := srv.Serve()
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
@@ -407,6 +416,7 @@ func TestPump_StopBeforePeerKnown(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -440,7 +450,7 @@ func TestPump_WSSendError(t *testing.T) {
 	echoAddr, echoStop := startEchoUDP(t)
 	defer echoStop()
 
-	srv := &Server{HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
+	srv := &Server{Token: testToken, HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
 	srvAddr, srvStop, err := srv.Serve()
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
@@ -448,6 +458,7 @@ func TestPump_WSSendError(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -492,7 +503,7 @@ func TestHandleWS_WSReceiveError(t *testing.T) {
 	echoAddr, echoStop := startEchoUDP(t)
 	defer echoStop()
 
-	srv := &Server{HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
+	srv := &Server{Token: testToken, HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
 	srvAddr, srvStop, err := srv.Serve()
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
@@ -501,6 +512,7 @@ func TestHandleWS_WSReceiveError(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -534,6 +546,7 @@ func TestHandleWS_WSReceiveError(t *testing.T) {
 // Exercises the stdlib log branch without a custom logger.
 func TestServerLogf_NilLogger_ViaHandleWS(t *testing.T) {
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: "not:::valid",
 		Logger:    nil, // nil → stdlib log
@@ -576,7 +589,7 @@ func TestPump_WriteToUDPError_ClientSide(t *testing.T) {
 	// then have the server push a frame — WriteToUDP on closed conn fails.
 	echoAddr, echoStop := startEchoUDP(t)
 
-	srv := &Server{HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
+	srv := &Server{Token: testToken, HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
 	srvAddr, srvStop, err := srv.Serve()
 	if err != nil {
 		echoStop()
@@ -586,6 +599,7 @@ func TestPump_WriteToUDPError_ClientSide(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -625,7 +639,7 @@ func TestPump_DoneChannelExitPath(t *testing.T) {
 	echoAddr, echoStop := startEchoUDP(t)
 	defer echoStop()
 
-	srv := &Server{HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
+	srv := &Server{Token: testToken, HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
 	srvAddr, srvStop, err := srv.Serve()
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
@@ -633,6 +647,7 @@ func TestPump_DoneChannelExitPath(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -687,6 +702,7 @@ func TestHandleWS_UDPWriteError(t *testing.T) {
 	dummyConn.Close() // close immediately — port is now unreachable
 
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: dummyAddr,
 		Logger:    silentLogger,
@@ -703,6 +719,7 @@ func TestHandleWS_UDPWriteError(t *testing.T) {
 	// Either way we verify no panic and the server connection closes cleanly.
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -737,7 +754,7 @@ func TestHandleWS_UDPToWSSendError(t *testing.T) {
 	echoAddr, echoStop := startEchoUDP(t)
 	defer echoStop()
 
-	srv := &Server{HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
+	srv := &Server{Token: testToken, HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
 	srvAddr, srvStop, err := srv.Serve()
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
@@ -769,7 +786,7 @@ func TestHandleWS_UDPToWSSendError(t *testing.T) {
 // TestServe_StopClean exercises the normal stop path — ErrServerClosed is
 // filtered in the goroutine, so we just verify no panic on clean shutdown.
 func TestServe_StopClean(t *testing.T) {
-	srv := &Server{HTTPAddr: "127.0.0.1:0", UDPTarget: "127.0.0.1:9", Logger: silentLogger}
+	srv := &Server{Token: testToken, HTTPAddr: "127.0.0.1:0", UDPTarget: "127.0.0.1:9", Logger: silentLogger}
 	addr, stop, err := srv.Serve()
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
@@ -802,7 +819,7 @@ func TestServe_NonErrServerClosedLog(t *testing.T) {
 	)
 	safeLogger := log.New(lockedWriter{mu: &logMu, w: &logBuf}, "", 0)
 
-	srv := &Server{Logger: safeLogger}
+	srv := &Server{Token: testToken, Logger: safeLogger}
 	stopFn, _ := srv.serveOn(bl)
 	defer stopFn()
 
@@ -879,6 +896,7 @@ func TestClientStart_PortAlreadyBound(t *testing.T) {
 
 	// Try to Start a Client on the same addr — ListenUDP must fail.
 	c := &Client{
+		Token:         testToken,
 		UDPListenAddr: boundAddr,
 		RemoteURL:     "ws://127.0.0.1:1/udp",
 		Logger:        silentLogger,
@@ -930,7 +948,7 @@ func TestPump_PeerNilDrop(t *testing.T) {
 		}
 	}()
 
-	srv := &Server{HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
+	srv := &Server{Token: testToken, HTTPAddr: "127.0.0.1:0", UDPTarget: echoAddr, Logger: silentLogger}
 	srvAddr, srvStop, err := srv.Serve()
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
@@ -939,6 +957,7 @@ func TestPump_PeerNilDrop(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -1002,14 +1021,14 @@ func pumpWithWS(t *testing.T) (udpConn *net.UDPConn, ws *websocket.Conn, stopWS 
 
 	// Minimal WS echo server using the same package.
 	echoUDP, echoUDPStop := startEchoUDP(t)
-	srv := &Server{HTTPAddr: "127.0.0.1:0", UDPTarget: echoUDP, Logger: silentLogger}
+	srv := &Server{Token: testToken, HTTPAddr: "127.0.0.1:0", UDPTarget: echoUDP, Logger: silentLogger}
 	srvAddr, srvStop, err := srv.Serve()
 	if err != nil {
 		echoUDPStop()
 		t.Fatalf("Serve: %v", err)
 	}
 
-	rawWS, err := websocket.Dial("ws://"+srvAddr+"/udp", "", "ws://"+srvAddr)
+	rawWS, err := dialTest("ws://"+srvAddr+"/udp", "ws://"+srvAddr)
 	if err != nil {
 		srvStop()
 		echoUDPStop()
@@ -1039,7 +1058,7 @@ func TestPump_Direct_StopCase(t *testing.T) {
 	defer stopWS()
 	defer udpConn.Close()
 
-	c := &Client{Logger: silentLogger}
+	c := &Client{Token: testToken, Logger: silentLogger}
 	c.stop = make(chan struct{})
 
 	pumpDone := make(chan struct{})
@@ -1090,7 +1109,7 @@ func TestPump_Direct_PeerNilDrop(t *testing.T) {
 	defer hs.Close()
 
 	srvAddr := ln.Addr().String()
-	ws, err := websocket.Dial("ws://"+srvAddr+"/udp", "", "ws://"+srvAddr)
+	ws, err := dialTest("ws://"+srvAddr+"/udp", "ws://"+srvAddr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -1102,7 +1121,7 @@ func TestPump_Direct_PeerNilDrop(t *testing.T) {
 	}
 	defer udpConn.Close()
 
-	c := &Client{Logger: silentLogger}
+	c := &Client{Token: testToken, Logger: silentLogger}
 	c.stop = make(chan struct{})
 
 	pumpDone := make(chan struct{})
@@ -1161,7 +1180,7 @@ func TestPump_Direct_WriteToUDPError(t *testing.T) {
 	defer hs.Close()
 
 	srvAddr := ln.Addr().String()
-	ws, err := websocket.Dial("ws://"+srvAddr+"/udp", "", "ws://"+srvAddr)
+	ws, err := dialTest("ws://"+srvAddr+"/udp", "ws://"+srvAddr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -1172,7 +1191,7 @@ func TestPump_Direct_WriteToUDPError(t *testing.T) {
 		t.Fatalf("udp listen: %v", err)
 	}
 
-	c := &Client{Logger: silentLogger}
+	c := &Client{Token: testToken, Logger: silentLogger}
 	c.stop = make(chan struct{})
 
 	pumpDone := make(chan struct{})
@@ -1244,7 +1263,7 @@ func TestPump_Direct_WSSendError(t *testing.T) {
 	defer hs.Close()
 
 	srvAddr := ln.Addr().String()
-	ws, err := websocket.Dial("ws://"+srvAddr+"/udp", "", "ws://"+srvAddr)
+	ws, err := dialTest("ws://"+srvAddr+"/udp", "ws://"+srvAddr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -1256,7 +1275,7 @@ func TestPump_Direct_WSSendError(t *testing.T) {
 	}
 	defer udpConn.Close()
 
-	c := &Client{Logger: silentLogger}
+	c := &Client{Token: testToken, Logger: silentLogger}
 	c.stop = make(chan struct{})
 
 	pumpDone := make(chan struct{})
@@ -1312,7 +1331,7 @@ func TestPump_Direct_TimeoutContinue(t *testing.T) {
 	defer stopWS()
 	defer udpConn.Close()
 
-	c := &Client{Logger: silentLogger}
+	c := &Client{Token: testToken, Logger: silentLogger}
 	c.stop = make(chan struct{})
 
 	pumpDone := make(chan struct{})
@@ -1346,7 +1365,7 @@ func TestPump_Direct_NonTimeoutReadError(t *testing.T) {
 	udpConn, ws, stopWS := pumpWithWS(t)
 	defer stopWS()
 
-	c := &Client{Logger: silentLogger}
+	c := &Client{Token: testToken, Logger: silentLogger}
 	c.stop = make(chan struct{})
 
 	pumpDone := make(chan struct{})
@@ -1399,6 +1418,7 @@ func TestHandleWS_Direct_UDPWriteError(t *testing.T) {
 
 	// Start the udpws Server pointing at our target.
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: targetAddr,
 		Logger:    silentLogger,
@@ -1411,7 +1431,7 @@ func TestHandleWS_Direct_UDPWriteError(t *testing.T) {
 	defer srvStop()
 
 	// Connect a client.
-	ws, err := websocket.Dial("ws://"+srvAddr+"/udp", "", "ws://"+srvAddr)
+	ws, err := dialTest("ws://"+srvAddr+"/udp", "ws://"+srvAddr)
 	if err != nil {
 		target.Close()
 		t.Fatalf("ws dial: %v", err)
@@ -1486,6 +1506,7 @@ func TestHandleWS_Direct_WSGoroutineSendError(t *testing.T) {
 
 	// Start a udpws.Server that handleWS will be called through.
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: listenerConn.LocalAddr().String(),
 		Logger:    silentLogger,
@@ -1497,7 +1518,7 @@ func TestHandleWS_Direct_WSGoroutineSendError(t *testing.T) {
 	defer srvStop()
 
 	// Connect a WS client.
-	ws, err := websocket.Dial("ws://"+srvAddr+"/udp", "", "ws://"+srvAddr)
+	ws, err := dialTest("ws://"+srvAddr+"/udp", "ws://"+srvAddr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}

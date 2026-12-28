@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MikkoParkkola/nowifi/internal/platform"
+	"github.com/MikkoParkkola/nowifi/internal/server"
 	"github.com/MikkoParkkola/nowifi/internal/tunnel"
 )
 
@@ -46,7 +48,7 @@ func tryChisel(config *Config, probes *ProbeResults) Result {
 			if tunnel.VerifySOCKS(handle.LocalPort) {
 				return successResult(
 					ChiselTunnel,
-					fmt.Sprintf("HTTPS/WebSocket tunnel through %s", config.TunnelServer),
+					fmt.Sprintf("HTTPS/WebSocket tunnel through %s", server.RedactURLSecrets(config.TunnelServer)),
 					withTunnel(handle),
 				)
 			}
@@ -76,8 +78,8 @@ func tryChisel(config *Config, probes *ProbeResults) Result {
 				if !pr.IsOpen {
 					continue
 				}
-				directURL := fmt.Sprintf("http://%s:%d", serverIP, pr.Port)
-				logStatus("  Trying chisel direct: %s", directURL)
+				directURL := chiselDirectURL(config.TunnelServer, serverIP, pr.Port)
+				logStatus("  Trying chisel direct: %s", server.RedactURLSecrets(directURL))
 				handle, err := tunnel.StartChisel(directURL, 1080, 8*time.Second)
 				if err != nil {
 					continue
@@ -97,6 +99,16 @@ func tryChisel(config *Config, probes *ProbeResults) Result {
 	}
 
 	return Result{Method: ChiselTunnel, Success: false, Details: "No route to tunnel server (CF blocked, no direct ports open)"}
+}
+
+// chiselDirectURL keeps the configured scheme and credential on a direct address.
+func chiselDirectURL(configured, ip string, port int) string {
+	u, err := url.Parse(configured)
+	if err != nil || u.User == nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Sprintf("http://%s:%d", ip, port)
+	}
+	direct := url.URL{Scheme: u.Scheme, User: u.User, Host: net.JoinHostPort(ip, fmt.Sprint(port)), RawQuery: u.RawQuery}
+	return direct.String()
 }
 
 // ---------------------------------------------------------------------------
@@ -169,15 +181,30 @@ func tryVPNPort53(config *Config, probes *ProbeResults) Result {
 	// Try WireGuard.
 	if wg, err := exec.LookPath("wg-quick"); err == nil {
 		_ = wg // use the found path
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		stop := func() { _ = platform.StopWireGuard() }
+		if config.State != nil {
+			tracked, err := config.State.TrackWireGuard()
+			if err != nil || !tracked {
+				return Result{Method: VPNPort53, Success: false, Details: "WireGuard interface wg-nowifi is already in use or the session ended"}
+			}
+			stop = func() { _ = config.State.StopWireGuard() }
+		}
+		ctx, cancel := context.WithTimeout(config.ctx(), 15*time.Second)
 		err := exec.CommandContext(ctx, "sudo", "wg-quick", "up", "wg-nowifi").Run()
 		cancel()
 
 		if err == nil {
-			time.Sleep(3 * time.Second)
-			if HasInternet() {
-				return successResult(VPNPort53, fmt.Sprintf("WireGuard to %s:53 -- portal allows UDP/53", config.VPNServer))
+			select {
+			case <-time.After(3 * time.Second):
+			case <-config.ctx().Done():
 			}
+			if config.ctx().Err() == nil && HasInternet() {
+				return successResult(VPNPort53, fmt.Sprintf("WireGuard to %s:53 -- portal allows UDP/53", config.VPNServer), withCleanup(stop))
+			}
+		}
+		stop()
+		if config.ctx().Err() != nil {
+			_ = platform.StopWireGuard()
 		}
 	}
 

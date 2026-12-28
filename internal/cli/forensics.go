@@ -51,6 +51,7 @@ func init() {
 		"Output directory for the package (default: current directory)")
 	forensicsCmd.Flags().StringVarP(&forensicsFormat, "format", "f", "both",
 		"Output format: both, json, txt")
+	forensicsCmd.Flags().BoolVar(&forensicsJSON, "json", false, "Write only the JSON package")
 	forensicsCmd.Flags().BoolVar(&forensicsBaseline, "baseline", false,
 		"Capture-at-full-access mode: also write a baseline-<ts>.txt for later diff")
 	forensicsCmd.Flags().StringVar(&forensicsBaselineFile, "baseline-file", "",
@@ -63,7 +64,18 @@ func init() {
 		"Run the slow nmap gateway service sweep (section 8b; needs nmap installed)")
 }
 
+var forensicsJSON bool
+
 func runForensics(cmd *cobra.Command, args []string) {
+	if forensicsJSON {
+		forensicsFormat = "json"
+	}
+	switch forensicsFormat {
+	case "both", "json", "txt":
+	default:
+		failure(fmt.Sprintf("unknown format %q.", forensicsFormat), "Use --format both, json, or txt.")
+		return
+	}
 	printBanner("Forensics Mode (read-only, local-only)")
 
 	iface := flagInterface
@@ -105,7 +117,7 @@ func runForensics(cmd *cobra.Command, args []string) {
 
 	res, err := writeForensicsPackage(pkg)
 	if err != nil {
-		fmt.Printf("  Error writing package: %v\n", err)
+		failure(fmt.Sprintf("could not write the package: %v", err), "Choose a writable --output directory.")
 		return
 	}
 	if res.TextPath != "" {

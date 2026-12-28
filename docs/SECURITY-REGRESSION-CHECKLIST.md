@@ -9,10 +9,10 @@ Run these locally for security-sensitive changes:
 
 ```bash
 make ci
-cd go && go test -race -count=1 ./...
-cd go && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4 run
+go test -race -count=1 ./...
+go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4 run
 go run honnef.co/go/tools/cmd/staticcheck@latest ./...
-cd go && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
 For release changes, also verify the tag workflow publishes all four archives,
@@ -25,6 +25,8 @@ signatures, and GitHub provenance attestations.
 | --- | --- | --- |
 | Privileged temp files | Root processes following attacker-controlled symlinks or clobbering fixed paths | Use unique temp files from `os.CreateTemp` or an exclusive `O_NOFOLLOW` flow; remove files after use |
 | Cleanup and restore | UI exits before deferred restore finishes | Wait for the mutating pipeline to complete before reporting that state was restored |
+| Restore journal | A crash leaves network changes behind | Journal each change before making it; keep the journal when a restore is incomplete |
+| Built-in tunnel servers | `server listen` becomes an open proxy or reaches private networks | Require the per-user credential, block private and local targets by default, and pin self-signed certificates |
 | Public proxy endpoints | Cloudflare Worker becomes an unauthenticated open proxy | Require `nowifi_token` client-side and `X-Nowifi-Token` server-side; redact tokens in logs/config output |
 | Test isolation | Unit tests read real user config or deploy real Cloudflare state | Inject config/deploy/verify dependencies and keep tests on temp homes or mocks |
 | MAC restore | Bypass mutates MAC without a captured restore target | Abort mutating bypass when guard setup cannot capture original restore state |
@@ -38,12 +40,14 @@ signatures, and GitHub provenance attestations.
 
 | Finding | Coverage |
 | --- | --- |
-| PF temp file safety | Manual review gate plus `darwin.go` implementation using unique temp files |
-| TUI cleanup wait | Manual review gate around `runAuditTUI`/`runAuditPipeline` synchronization |
+| PF temp file safety | Manual review gate plus `state_darwin.go` implementation passing rules on stdin |
+| Session cleanup wait | `TestSessionInterruptDuringProbe`, `TestSessionInterruptDuringBypass`, `TestSessionReconnectRegistersAndRestoresTunnels` |
+| Restore journal | `TestRestoreUndoesEveryRecordedChange`, `TestJournalReplay`, `TestIncompleteRestoreKeepsJournal` |
+| Tunnel server auth | `TestServersRequireCredential`, `TestHTTPModesRejectMissingCredential`, `TestPrivateTargetsBlockedByDefault` |
 | Worker auth | `TestCloudflareWorkerJS_RequiresToken`, CF Worker URL validation tests, config redaction tests |
 | CF test isolation | `TestTryCFWorkers_NoURL` uses injected dependencies; telemetry/config tests use temp homes |
 | Missing MAC restore target | Guard setup failure tests and audit abort behavior review gate |
-| IPv6 hop limit restore | Guard stealth-state tests plus `darwin.go` state restoration review gate |
+| IPv6 hop limit restore | `TestRestoreStealthRestoresCapturedValues` plus platform state review gate |
 | VPS checksum verification | `TestCloudInitScript_ContainsChisel` asserts checksum verification before install |
 
 ## Operator Notes
@@ -56,5 +60,5 @@ signatures, and GitHub provenance attestations.
 - Manual release reruns use `.github/workflows/release.yml` with the `tag`
   input. The workflow checks out that tag, rebuilds all target archives, and
   uploads assets with `--clobber`.
-- Probe-only and `diagnose` modes must remain read-only: no network mutation,
+- `--dry-run`, probe-only, and `diagnose` modes must remain read-only: no network mutation,
   audit-record writes, Worker deploys, or tunnel startup.

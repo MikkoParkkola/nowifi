@@ -34,7 +34,7 @@ non-interactively.
   nowifi report --dry-run   # print the sanitized issue body (no submit)
   nowifi report --yes       # submit all pending without prompting (scripted)
 
-Privacy: nearby device MACs and your own MAC are redacted to vendor IDs before
+Privacy: the network name is left out, and nearby device MACs and your own MAC are redacted to vendor IDs before
 anything is posted. Filing uses your own authenticated 'gh' CLI; nothing is
 ever uploaded without an explicit confirmation.`,
 	Run: runReport,
@@ -73,26 +73,27 @@ func runReport(cmd *cobra.Command, args []string) {
 		}
 	case reportDryRun:
 		for _, e := range pending {
-			pkg, ent, lerr := failreport.Load(e.ID)
+			pkg, _, lerr := failreport.Load(e.ID)
 			if lerr != nil {
 				continue
 			}
 			san := failreport.Sanitize(pkg)
 			fmt.Printf("===== %s =====\nTitle: %s\n\n%s\n",
-				e.TS, failreport.IssueTitle(san, ent.SSID), failreport.IssueBody(san, ent.SSID))
+				e.TS, failreport.IssueTitle(san, ""), failreport.IssueBody(san, ""))
 		}
 	case reportYes:
 		for _, e := range pending {
 			url, body, serr := failreport.SubmitEntry(e.ID)
 			if serr != nil {
+				fail()
 				fmt.Printf("%s: could not file (%v). Create manually at https://github.com/MikkoParkkola/nowifi/issues/new\n\n%s\n", e.TS, serr, body)
 				continue
 			}
 			fmt.Printf("Filed: %s\n", url)
 		}
 	default:
-		// Interactive: the same consent flow used automatically on a connected run.
-		if err := failreport.MaybeOfferPending(os.Stdin, os.Stdout); err != nil {
+		// Interactive: preview each report and ask for consent.
+		if err := failreport.Review(os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "report: %v\n", err)
 			os.Exit(1)
 		}

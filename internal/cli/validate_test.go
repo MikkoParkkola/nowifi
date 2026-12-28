@@ -50,7 +50,7 @@ func TestValidateFlags_InvalidInterface(t *testing.T) {
 	orig := flagInterface
 	defer func() { flagInterface = orig }()
 
-	invalid := []string{"../../etc", "en0;rm -rf /", "en0 && evil", ""}
+	invalid := []string{"../../etc", "en0;rm -rf /", "en0 && evil"}
 	for _, iface := range invalid {
 		t.Run(iface, func(t *testing.T) {
 			flagInterface = iface

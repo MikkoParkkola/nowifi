@@ -17,11 +17,11 @@ import (
 func FuzzSOCKS5Handshake(f *testing.F) {
 	// Seed: valid SOCKS5 greeting + CONNECT to example.com:80
 	var seed []byte
-	seed = append(seed, 0x05, 0x01, 0x00)                                 // greeting: v5, 1 method, no-auth
-	seed = append(seed, 0x05, 0x01, 0x00, 0x03)                           // CONNECT, domain type
-	seed = append(seed, byte(len("example.com")))                          // domain length
-	seed = append(seed, []byte("example.com")...)                          // domain
-	seed = append(seed, 0x00, 0x50)                                        // port 80
+	seed = append(seed, 0x05, 0x01, 0x00)         // greeting: v5, 1 method, no-auth
+	seed = append(seed, 0x05, 0x01, 0x00, 0x03)   // CONNECT, domain type
+	seed = append(seed, byte(len("example.com"))) // domain length
+	seed = append(seed, []byte("example.com")...) // domain
+	seed = append(seed, 0x00, 0x50)               // port 80
 	f.Add(seed)
 
 	// Seed: IPv4 CONNECT

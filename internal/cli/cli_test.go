@@ -234,8 +234,8 @@ func TestPersistentFlags_Interface(t *testing.T) {
 	if f.Shorthand != "i" {
 		t.Errorf("--interface shorthand = %q, want i", f.Shorthand)
 	}
-	if f.DefValue != "en0" {
-		t.Errorf("--interface default = %q, want en0", f.DefValue)
+	if f.DefValue != "" {
+		t.Errorf("--interface default = %q, want empty (auto-detect)", f.DefValue)
 	}
 }
 
@@ -349,8 +349,8 @@ func TestRootLongDescription(t *testing.T) {
 	}{
 		{"mentions sudo", "sudo nowifi"},
 		{"mentions overall technique count", "43 techniques overall"},
-		{"mentions IPv6", "IPv6"},
-		{"mentions DNS tunnel", "DNS tunnel"},
+		{"points to techniques", "nowifi techniques"},
+		{"points to server flags", "nowifi server flags"},
 		{"mentions portal bypass split", "Portal bypass (35): nowifi"},
 		{"mentions crack split", "WPA cracking (4):   nowifi crack"},
 	}
@@ -393,7 +393,7 @@ func TestReadmeRootCommandTableMatchesSessionMaintenance(t *testing.T) {
 	}
 
 	readme := string(data)
-	want := "| `sudo nowifi` | Full audit: detect, probe, bypass, maintain access, restore on exit |"
+	want := "| `sudo nowifi` | Check the connection, ask for confirmation, bypass, maintain access, restore on exit |"
 	if !strings.Contains(readme, want) {
 		t.Errorf("README.md should contain %q", want)
 	}

@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/MikkoParkkola/nowifi/internal/platform"
 )
 
 // PortalType describes the type of captive portal detected.
@@ -46,7 +48,11 @@ type PortalInfo struct {
 	PortalIP    string     `json:"portal_ip,omitempty"`
 	SSID        string     `json:"ssid,omitempty"`
 	Gateway     string     `json:"gateway,omitempty"`
+	// NoResponse is true when no connectivity check got any answer.
+	NoResponse bool `json:"no_response,omitempty"`
 }
+
+var gatewayFor = platform.GetGateway
 
 // canary is an OS-level connectivity-check URL and its expected response.
 type canary struct {
@@ -202,6 +208,9 @@ func DetectPortal(iface string) *PortalInfo {
 	info := &PortalInfo{
 		Type: PortalNone,
 	}
+	if gw, err := gatewayFor(iface); err == nil {
+		info.Gateway = gw
+	}
 
 	// Pre-detection: check DNS search domain for vendor hints.
 	if dnsVendor, dnsHint := fingerprintFromDNS(); dnsVendor != "" {
@@ -273,6 +282,7 @@ func DetectPortal(iface string) *PortalInfo {
 			fingerprintPortal(info, redirects[0].body, redirects[0].url, redirects[0].headers)
 		} else {
 			info.Type = PortalFirewall
+			info.NoResponse = successes == 0
 		}
 	}
 

@@ -75,6 +75,7 @@ func StartHTTP3Tunnel(serverURL string, localPort int, timeout time.Duration) (*
 		// test files via the same-package variable; never flipped in prod paths.
 		tlsConf.InsecureSkipVerify = true //nolint:gosec // test-only; see http3_server_test.go
 	}
+	applyPin(tlsConf, serverURL)
 	qconf := &quic.Config{
 		HandshakeIdleTimeout: timeout,
 		MaxIdleTimeout:       30 * time.Second,
@@ -101,12 +102,14 @@ func StartHTTP3Tunnel(serverURL string, localPort int, timeout time.Duration) (*
 		stop:      make(chan struct{}),
 		wg:        &sync.WaitGroup{},
 	}
+	bindConn(qconn, serverURL)
 	h.wg.Add(1)
 	go serveHTTP3Forwarder(listener, qconn, h.stop, h.wg)
 
 	h.extraStop = func() {
 		_ = listener.Close()
 		_ = qconn.CloseWithError(0, "shutdown")
+		connServers.Delete(qconn)
 	}
 	return h, nil
 }
@@ -234,7 +237,7 @@ func handleSocks5Lite(client net.Conn, qconn *quic.Conn) {
 	// companion nowifi tunnel-server implementation. Bound-check the length
 	// so the uint16 cast can never silently truncate a maliciously-crafted
 	// target (the server also caps at 512 bytes).
-	targetBytes := []byte(target)
+	targetBytes := []byte(streamHeader(connServer(qconn), target))
 	if len(targetBytes) > 512 {
 		_, _ = client.Write([]byte{0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 		return

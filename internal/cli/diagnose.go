@@ -4,7 +4,9 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/MikkoParkkola/nowifi/internal/bypass"
@@ -19,90 +21,139 @@ import (
 var (
 	diagnoseReportFormat string
 	diagnoseOutput       string
+	diagnoseJSON         bool
+	diagnoseFast         bool
 )
 
 var diagnoseCmd = &cobra.Command{
 	Use:   "diagnose",
 	Short: "Read-only network security assessment",
-	Long: `Diagnose network security without exploiting anything.
+	Long: `Diagnose the current network without changing anything.
 
-Scans protocols, detects portal, checks which portal bypass
-methods WOULD work — without changing any network settings.
-No MAC changes. No tunnels. No proxy. Pure read-only assessment.`,
-	Run: runDiagnose,
+Reports whether you are online, need to log in, or are offline, probes which
+protocols are reachable, and lists findings. No MAC changes. No tunnels. No
+proxy. Pure read-only assessment.
+
+` + "`nowifi --probe-only` and `nowifi --dry-run` run this same check.",
+	RunE: runDiagnose,
 }
 
 func init() {
 	diagnoseCmd.Flags().StringVarP(&diagnoseReportFormat, "report", "r", "terminal",
 		"Report format: terminal, markdown, json")
+	diagnoseCmd.Flags().StringVar(&diagnoseReportFormat, "format", "terminal",
+		"Report format: terminal, markdown, json")
+	_ = diagnoseCmd.Flags().MarkHidden("format")
+	diagnoseCmd.Flags().BoolVar(&diagnoseJSON, "json", false, "Print the report as JSON")
+	diagnoseCmd.Flags().BoolVar(&diagnoseFast, "fast", false, "Skip probe delays")
 	diagnoseCmd.Flags().StringVarP(&diagnoseOutput, "output", "o", "",
 		"Write report to file (default: stdout)")
 }
 
-func runDiagnose(cmd *cobra.Command, args []string) {
-	printBanner("Diagnosis Mode (read-only)")
-
-	// Validate interface.
-	iface := flagInterface
-	fmt.Printf("  Interface: %s\n", iface)
-
-	// --- WiFi info ---
-	fmt.Print("  Detecting WiFi connection... ")
-	wifi, wifiErr := platform.GetWifiInfo(iface)
-	if wifiErr != nil {
-		fmt.Printf("(%v)\n", wifiErr)
-	} else {
-		fmt.Printf("%s (%ddBm)\n", wifi.SSID, wifi.RSSI)
+func diagnoseFormat() (string, error) {
+	format := diagnoseReportFormat
+	if diagnoseJSON {
+		format = "json"
 	}
-
-	// --- Portal detection ---
-	fmt.Print("  Detecting portal... ")
-	portalInfo := detect.DetectPortal(iface)
-	if portalInfo.IsCaptive {
-		fmt.Printf("%s", string(portalInfo.Type))
-		if portalInfo.Vendor != "" {
-			fmt.Printf(" (%s)", portalInfo.Vendor)
-		}
-		fmt.Println()
-	} else {
-		fmt.Println("no captive portal")
-	}
-
-	// --- Probe ---
-	fmt.Print("  Probing protocols... ")
-	probes := probe.ProbeAll(iface, flagStealth, "")
-	fmt.Println("done")
-
-	// --- Assess bypass methods ---
-	fmt.Print("  Assessing bypass methods... ")
-	bpConfig := buildBypassConfig(portalInfo, flagStealth)
-	feasible := assessMethodsForConfig(probes, portalInfo, bpConfig)
-	fmt.Printf("%d of %d portal bypass techniques feasible\n", feasible, techniques.BypassTechniqueCount())
-
-	// --- Build report data ---
-	rPortal := mapPortalInfo(portalInfo, wifi)
-	rProbes := mapReportProbes(probes)
-	// Empty bypass results — diagnose mode does not attempt bypasses.
-	var bypassResults []bypass.Result
-
-	// --- Output ---
-	switch diagnoseReportFormat {
-	case "terminal":
-		report.PrintTerminal(rPortal, rProbes, bypassResults)
-	case "markdown":
-		md := report.GenerateMarkdown(rPortal, rProbes, bypassResults)
-		writeOutput(md)
-	case "json":
-		js := report.GenerateJSON(rPortal, rProbes, bypassResults)
-		writeOutput(js)
+	switch format {
+	case "terminal", "markdown", "json":
 	default:
-		fmt.Printf("\n  Unknown report format: %s\n", diagnoseReportFormat)
+		return "", fmt.Errorf("unknown report format %q: use terminal, markdown, or json", format)
+	}
+	if diagnoseOutput != "" && format == "terminal" {
+		return "", fmt.Errorf("--output needs a file format: add -r markdown or --json")
+	}
+	return format, nil
+}
+
+func runDiagnose(cmd *cobra.Command, args []string) error {
+	format, err := diagnoseFormat()
+	if err != nil {
+		return err
+	}
+	if cmd.Parent() != nil {
+		loadConfigDefaults(cmd.Root())
+		if err := validateServerFlags(); err != nil {
+			return err
+		}
+	}
+	stealth := flagStealth && !diagnoseFast && !flagFast
+	report.Version = version
+
+	var progress io.Writer = os.Stdout
+	if format == "terminal" {
+		printBanner("Diagnosis Mode (read-only)")
+	} else {
+		progress = os.Stderr
 	}
 
-	if diagnoseOutput != "" && diagnoseReportFormat == "terminal" {
-		fmt.Printf("  (terminal format cannot be written to file; use -r markdown or -r json)\n")
+	iface := flagInterface
+	wifi, wifiErr := platform.GetWifiInfo(iface)
+	fmt.Fprintf(progress, "  Network: %s\n", describeWifi(wifi, wifiErr))
+
+	fmt.Fprintln(progress, "  Checking the connection...")
+	portalInfo := detect.DetectPortal(iface)
+	status := describeConnection(portalInfo, checkOnline(context.Background()))
+	printConnectionStatus(progress, status)
+
+	fmt.Fprintln(progress, "  Probing protocols...")
+	probes := probe.ProbeAllWithProgress(context.Background(), iface, stealth, extractHost(flagTunnelServer),
+		func(name string, done, open bool) {
+			if done {
+				fmt.Fprintf(progress, "    %-10s %s\n", name, openLabel(open))
+			}
+		})
+
+	bpConfig := buildBypassConfig(portalInfo, stealth)
+	rPortal := mapPortalInfo(portalInfo, wifi)
+	rPortal.Diagnosis = buildDiagnosis(status, probes, portalInfo, bpConfig)
+	rProbes := mapReportProbes(probes)
+
+	switch format {
+	case "terminal":
+		report.PrintTerminal(rPortal, rProbes, nil)
+		return nil
+	case "markdown":
+		return writeOutput(report.GenerateMarkdown(rPortal, rProbes, nil))
+	default:
+		return writeOutput(report.GenerateJSON(rPortal, rProbes, nil))
 	}
-	fmt.Println()
+}
+
+func openLabel(open bool) string {
+	if open {
+		return "reachable"
+	}
+	return "blocked"
+}
+
+// buildDiagnosis lists the findings of a read-only check.
+func buildDiagnosis(status connectionStatus, probes *probe.ProbeResults, portal *detect.PortalInfo, cfg *bypass.Config) *report.Diagnosis {
+	d := &report.Diagnosis{State: status.State, Summary: status.Summary, NextStep: status.NextStep, Findings: []report.Finding{}}
+	if status.State == stateOnline || status.State == stateOffline {
+		return d
+	}
+	for _, a := range techniques.AssessBypassTechniques(diagnoseSignalsForConfig(probes, portal, cfg)) {
+		if !a.Feasible {
+			continue
+		}
+		meta, ok := techniques.SuccessResultMetadataByID(a.ID)
+		if !ok {
+			meta, _ = techniques.FindingResultMetadataByID(a.ID)
+		}
+		if meta.Severity == "" {
+			meta.Severity = "info"
+		}
+		d.Findings = append(d.Findings, report.Finding{
+			Number:      a.Number,
+			Technique:   a.Name,
+			Severity:    meta.Severity,
+			Reason:      a.Reason,
+			Remediation: meta.Remediation,
+			Labels:      techniques.Labels(a.BypassTechniqueInfo),
+		})
+	}
+	return d
 }
 
 // assessMethods counts how many bypass techniques would be feasible
@@ -165,14 +216,14 @@ func portOpen(probes *probe.ProbeResults, port int) bool {
 }
 
 // writeOutput writes content to diagnoseOutput file or stdout.
-func writeOutput(content string) {
+func writeOutput(content string) error {
 	if diagnoseOutput != "" {
 		if err := os.WriteFile(diagnoseOutput, []byte(content), 0o600); err != nil {
-			fmt.Printf("  Error writing to %s: %v\n", diagnoseOutput, err)
-			return
+			return fmt.Errorf("could not write report to %s: %w", diagnoseOutput, err)
 		}
-		fmt.Printf("  Report saved to %s\n", diagnoseOutput)
-	} else {
-		fmt.Println(content)
+		fmt.Fprintf(os.Stderr, "  Report saved to %s\n", diagnoseOutput)
+		return nil
 	}
+	fmt.Println(content)
+	return nil
 }

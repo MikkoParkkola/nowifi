@@ -66,7 +66,7 @@ Attacker laptop (nowifi host)
 nowifi server create -p cloudflare-quick --udp --target udp://127.0.0.1:51820
 #   → prints: https://shiny-river-42.trycloudflare.com
 #             UDP bridge: ws://127.0.0.1:<port>/udp
-#             Client cmd: nowifi server client --url https://shiny-river-42.trycloudflare.com ...
+#             Client cmd: NOWIFI_UDP_TOKEN=<token> nowifi server client --url https://shiny-river-42.trycloudflare.com ...
 
 # 2. Bring up WireGuard (interface listens on 51820)
 sudo wg-quick up wg0
@@ -76,7 +76,7 @@ sudo wg-quick up wg0
 
 ```bash
 # 1. Start the UDP-over-WebSocket client (run the command printed above)
-nowifi server client --url https://shiny-river-42.trycloudflare.com \
+NOWIFI_UDP_TOKEN=<token> nowifi server client --url https://shiny-river-42.trycloudflare.com \
   --udp-local 127.0.0.1:51820
 
 # 2. Configure WireGuard to reach the laptop via the local UDP listener
@@ -90,7 +90,7 @@ sudo wg-quick up wg0
 
 All WireGuard UDP datagrams travel as WebSocket binary frames through the
 Quick Tunnel. The CF URL rotates each time `cloudflared` restarts; re-run
-`nowifi server create --udp` to get a new URL and restart the client command.
+`nowifi server create -p cloudflare-quick --udp --target udp://127.0.0.1:51820` to get a new URL and token and restart the client command.
 
 ---
 
@@ -283,7 +283,7 @@ authorize members. Self-hosted controller alternatives (`ztncui`,
 
 **Quick Tunnel URL rotates on reconnect**
 Each `cloudflared` start generates a new random subdomain. If the tunnel
-process dies, run `nowifi server create -p cloudflare-quick` again and update
+process dies, run `nowifi server create -p cloudflare-quick --target <target>` again and update
 the client's chisel/wstunnel/OpenVPN remote address. Use
 `nowifi server list` to see current active tunnel names.
 

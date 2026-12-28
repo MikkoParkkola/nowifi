@@ -30,6 +30,7 @@ import (
 
 // GRPCTunnelServer is a gRPC-style tunnel relay.
 type GRPCTunnelServer struct {
+	policy serverPolicy
 	server *http.Server
 	ln     net.Listener
 	addr   string
@@ -39,6 +40,10 @@ type GRPCTunnelServer struct {
 
 // ListenGRPCTunnel starts a gRPC tunnel server.
 func ListenGRPCTunnel(cfg HTTP3ServerConfig) (*GRPCTunnelServer, error) {
+	policy, err := newServerPolicy(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Listen == "" {
 		cfg.Listen = "0.0.0.0:443"
 	}
@@ -59,8 +64,9 @@ func ListenGRPCTunnel(cfg HTTP3ServerConfig) (*GRPCTunnelServer, error) {
 	}
 
 	srv := &GRPCTunnelServer{
-		ln:   ln,
-		addr: ln.Addr().String(),
+		policy: policy,
+		ln:     ln,
+		addr:   ln.Addr().String(),
 	}
 
 	mux := http.NewServeMux()
@@ -74,7 +80,7 @@ func ListenGRPCTunnel(cfg HTTP3ServerConfig) (*GRPCTunnelServer, error) {
 	})
 
 	srv.server = &http.Server{
-		Handler:           mux,
+		Handler:           policy.requireAuth(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -129,8 +135,7 @@ func (s *GRPCTunnelServer) handleBidi(w http.ResponseWriter, r *http.Request) {
 	// Dial target.
 	dialCtx, dialCancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer dialCancel()
-	var d net.Dialer
-	upstream, err := d.DialContext(dialCtx, "tcp", target)
+	upstream, err := s.policy.dial(dialCtx, target)
 	if err != nil {
 		w.Header().Set("Grpc-Status", "14") // UNAVAILABLE
 		http.Error(w, fmt.Sprintf("dial: %v", err), http.StatusBadGateway)

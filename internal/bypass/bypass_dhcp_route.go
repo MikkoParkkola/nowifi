@@ -73,24 +73,34 @@ func tryDHCPRouteBypass(config *Config, _ *ProbeResults) Result {
 	// doesn't actually provide internet.
 	candidates = sortByPrefixDesc(candidates)
 
+	addRoute, deleteRoute := platformAddRoute, platformDeleteRoute
+	if config.State != nil {
+		addRoute, deleteRoute = config.State.AddRoute, config.State.DeleteRoute
+	}
+
 	var attempts []string
 	for _, route := range candidates {
+		if config.ctx().Err() != nil {
+			break
+		}
 		attempts = append(attempts, fmt.Sprintf("%s via %s", route.CIDR, route.Gateway))
-		if err := platformAddRoute(route.CIDR, route.Gateway); err != nil {
+		if err := addRoute(route.CIDR, route.Gateway); err != nil {
 			continue
 		}
 
 		if dhcpRouteInternetReachable() {
+			cidr := route.CIDR
 			return successResult(
 				DHCPRouteBypass,
 				fmt.Sprintf("DHCP-advertised route %s via %s bypasses portal filter. "+
 					"Internet reachable via this path without authentication.",
 					route.CIDR, route.Gateway),
+				withCleanup(func() { _ = deleteRoute(cidr) }),
 			)
 		}
 
 		// No internet via this route -- roll back before trying next.
-		_ = platformDeleteRoute(route.CIDR)
+		_ = deleteRoute(route.CIDR)
 	}
 
 	return Result{

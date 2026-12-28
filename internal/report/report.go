@@ -35,6 +35,48 @@ type PortalInfo struct {
 	Gateway     string
 	PortalURL   string
 	AuthMethods []string
+	// Diagnosis is the read-only assessment shown by `nowifi diagnose`.
+	Diagnosis *Diagnosis
+}
+
+// Diagnosis is a plain-language verdict and the findings of a read-only check.
+type Diagnosis struct {
+	State    string    `json:"state"`
+	Summary  string    `json:"summary"`
+	NextStep string    `json:"next_step"`
+	Findings []Finding `json:"findings"`
+}
+
+// Finding is a condition observed without attempting a technique.
+type Finding struct {
+	Number      int      `json:"number"`
+	Technique   string   `json:"technique"`
+	Severity    string   `json:"severity"`
+	Reason      string   `json:"reason"`
+	Remediation string   `json:"remediation,omitempty"`
+	Labels      []string `json:"labels,omitempty"`
+}
+
+// Version is printed in the Markdown footer.
+var Version = "dev"
+
+// PortalTypeLabel describes a portal type in plain language.
+func PortalTypeLabel(t string) string {
+	switch t {
+	case "http_redirect":
+		return "login page (redirects web traffic)"
+	case "dns_hijack":
+		return "login page (redirects name lookups)"
+	case "transparent":
+		return "login page (replaces web pages)"
+	case "firewall_block":
+		return "traffic is blocked"
+	case "walled_garden":
+		return "only a few sites are reachable"
+	case "none", "":
+		return "none"
+	}
+	return t
 }
 
 // ProbeResult holds the status of a single protocol probe.
@@ -305,12 +347,17 @@ func PrintTerminal(portal PortalInfo, probes ProbeResults, bypasses []bypass.Res
 		bold, reset, nvl(portal.SSID, "N/A"),
 		bold, reset, nvl(portal.Gateway, "N/A"),
 		bold, reset, captiveStr,
-		bold, reset, portal.PortalType,
+		bold, reset, PortalTypeLabel(portal.PortalType),
 		bold, reset, vendorStr,
 		bold, reset, authStr,
 		bold, reset, portalURLStr,
 	)
 	fmt.Println()
+	if d := portal.Diagnosis; d != nil {
+		fmt.Println(renderTerminalOutput(bold + "Status: " + reset + d.Summary))
+		fmt.Println(renderTerminalOutput(bold + "Next:   " + reset + d.NextStep))
+		fmt.Println()
+	}
 	fmt.Print(drawBox(boldCyan+"nowifi -- WiFi Security Audit"+reset, cyan, header))
 
 	// Probe results table.
@@ -354,11 +401,21 @@ func PrintTerminal(portal PortalInfo, probes ProbeResults, bypasses []bypass.Res
 
 	fmt.Print(simpleTable("Leak Enumeration", "\033[34m", []string{"Protocol", "Status", "Details"}, probeRows))
 
+	if d := portal.Diagnosis; d != nil {
+		printDiagnosisFindings(d)
+		fmt.Println()
+		return
+	}
+
 	// Bypass results table.
 	var bypassRows [][]string
 	for _, r := range bypasses {
 		resultStr := successIcon(r.Success)
 		sevStr := dim + "-" + reset
+		if r.Finding {
+			resultStr = yellow + "finding" + reset
+			sevStr = severityTag(r.Severity)
+		}
 		if r.Success {
 			sevStr = severityTag(r.Severity)
 		}
@@ -369,13 +426,15 @@ func PrintTerminal(portal PortalInfo, probes ProbeResults, bypasses []bypass.Res
 		bypassRows = append(bypassRows, []string{string(r.Method), resultStr, sevStr, detail})
 	}
 
-	fmt.Print(simpleTable("Bypass Attempts", red, []string{"Technique", "Result", "Severity", "Impact / Details"}, bypassRows))
+	if len(bypassRows) > 0 {
+		fmt.Print(simpleTable("Bypass Attempts", red, []string{"Technique", "Result", "Severity", "Impact / Details"}, bypassRows))
+	}
 	fmt.Println()
 
 	// Findings summary.
 	var successful []bypass.Result
 	for _, r := range bypasses {
-		if r.Success {
+		if r.Success || r.Finding {
 			successful = append(successful, r)
 		}
 	}
@@ -396,16 +455,16 @@ func PrintTerminal(portal PortalInfo, probes ProbeResults, bypasses []bypass.Res
 			red, findings.String(),
 		))
 	} else {
-		fmt.Print(drawBox(
-			boldGreen+"No Findings"+reset,
-			green,
-			green+"No bypass techniques succeeded. Portal appears well-configured."+reset,
-		))
+		msg := "No technique was confirmed to work. This does not prove the network is secure."
+		if len(bypasses) == 0 {
+			msg = "No techniques were attempted."
+		}
+		fmt.Print(drawBox(bold+"No Confirmed Findings"+reset, cyan, msg))
 	}
 
 	// Active tunnel info.
 	for _, r := range bypasses {
-		if r.Tunnel != nil && r.Tunnel.Active {
+		if r.Success && bypass.SOCKSPort(r) > 0 {
 			tunnelInfo := fmt.Sprintf(
 				"%sTunnel active:%s %s\nSOCKS5 proxy: %slocalhost:%d%s\nUse: %sexport ALL_PROXY=socks5://127.0.0.1:%d%s",
 				boldGreen, reset, string(r.Method),
@@ -418,6 +477,28 @@ func PrintTerminal(portal PortalInfo, probes ProbeResults, bypasses []bypass.Res
 	}
 
 	fmt.Println()
+}
+
+func printDiagnosisFindings(d *Diagnosis) {
+	fmt.Println()
+	if len(d.Findings) == 0 {
+		fmt.Print(drawBox(bold+"Read-only Findings"+reset, cyan,
+			"The read-only checks found no conditions that a technique could use.\nNo techniques were attempted."))
+		return
+	}
+	var b strings.Builder
+	b.WriteString("Conditions observed by read-only checks. No techniques were attempted.\n\n")
+	for _, f := range d.Findings {
+		label := ""
+		if len(f.Labels) > 0 {
+			label = " [" + strings.Join(f.Labels, ", ") + "]"
+		}
+		fmt.Fprintf(&b, "%s %s%s%s%s\n  %s\n", severityTag(f.Severity), bold, f.Technique, reset, label, f.Reason)
+		if f.Remediation != "" {
+			fmt.Fprintf(&b, "  %sRemediation: %s%s\n", dim, f.Remediation, reset)
+		}
+	}
+	fmt.Print(drawBox(bold+fmt.Sprintf("Read-only Findings (%d)", len(d.Findings))+reset, yellow, b.String()))
 }
 
 // ---------------------------------------------------------------------------
@@ -435,6 +516,9 @@ func GenerateMarkdown(portal PortalInfo, probes ProbeResults, bypasses []bypass.
 	b.WriteString(fmt.Sprintf("**Gateway:** %s\n", nvl(portal.Gateway, "N/A")))
 	b.WriteString(fmt.Sprintf("**Portal Vendor:** %s\n", nvl(portal.Vendor, "Unknown")))
 	b.WriteString(fmt.Sprintf("**Portal Type:** %s\n", portal.PortalType))
+	if d := portal.Diagnosis; d != nil {
+		b.WriteString(fmt.Sprintf("\n## Status\n\n%s\n\n**Next step:** %s\n", d.Summary, d.NextStep))
+	}
 	b.WriteString("\n## Leak Enumeration\n\n")
 	b.WriteString("| Protocol | Status | Details |\n")
 	b.WriteString("|----------|--------|--------|\n")
@@ -463,6 +547,24 @@ func GenerateMarkdown(portal PortalInfo, probes ProbeResults, bypasses []bypass.
 		b.WriteString(fmt.Sprintf("| %s | %s | %s |\n", wl.Domain, status, wl.Details))
 	}
 
+	if d := portal.Diagnosis; d != nil {
+		b.WriteString("\n## Read-only Findings\n\nNo techniques were attempted.\n\n")
+		if len(d.Findings) == 0 {
+			b.WriteString("The read-only checks found no conditions that a technique could use.\n\n")
+		}
+		for _, f := range d.Findings {
+			b.WriteString(fmt.Sprintf("### %s (%s)\n\n%s\n\n", f.Technique, strings.ToUpper(f.Severity), f.Reason))
+			if len(f.Labels) > 0 {
+				b.WriteString(fmt.Sprintf("**Notes:** %s\n\n", strings.Join(f.Labels, ", ")))
+			}
+			if f.Remediation != "" {
+				b.WriteString(fmt.Sprintf("**Remediation:** %s\n\n", f.Remediation))
+			}
+		}
+		b.WriteString("---\n*Generated by nowifi v" + Version + "*\n")
+		return b.String()
+	}
+
 	b.WriteString("\n## Bypass Results\n\n")
 	b.WriteString("| Technique | Result | Severity | Impact |\n")
 	b.WriteString("|-----------|--------|----------|--------|\n")
@@ -476,6 +578,10 @@ func GenerateMarkdown(portal PortalInfo, probes ProbeResults, bypasses []bypass.
 		if r.Success {
 			sev = strings.ToUpper(r.Severity)
 		}
+		if r.Finding {
+			result = "finding"
+			sev = strings.ToUpper(r.Severity)
+		}
 		detail := r.Details
 		if r.Success {
 			detail = r.Impact
@@ -485,7 +591,7 @@ func GenerateMarkdown(portal PortalInfo, probes ProbeResults, bypasses []bypass.
 
 	var successful []bypass.Result
 	for _, r := range bypasses {
-		if r.Success {
+		if r.Success || r.Finding {
 			successful = append(successful, r)
 		}
 	}
@@ -500,7 +606,7 @@ func GenerateMarkdown(portal PortalInfo, probes ProbeResults, bypasses []bypass.
 		}
 	}
 
-	b.WriteString("---\n*Generated by nowifi v0.1.0*\n")
+	b.WriteString("---\n*Generated by nowifi v" + Version + "*\n")
 	return b.String()
 }
 
@@ -514,6 +620,7 @@ type jsonReport struct {
 	Portal    jsonPortal   `json:"portal"`
 	Probes    jsonProbes   `json:"probes"`
 	Bypasses  []jsonBypass `json:"bypasses"`
+	Diagnosis *Diagnosis   `json:"diagnosis,omitempty"`
 }
 
 type jsonPortal struct {
@@ -556,6 +663,7 @@ type jsonProbes struct {
 type jsonBypass struct {
 	Method      string `json:"method"`
 	Success     bool   `json:"success"`
+	Finding     bool   `json:"finding,omitempty"`
 	Severity    string `json:"severity"`
 	Impact      string `json:"impact"`
 	Details     string `json:"details"`
@@ -566,6 +674,7 @@ type jsonBypass struct {
 func GenerateJSON(portal PortalInfo, probes ProbeResults, bypasses []bypass.Result) string {
 	report := jsonReport{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Diagnosis: portal.Diagnosis,
 		Portal: jsonPortal{
 			IsCaptive:   portal.IsCaptive,
 			Type:        portal.PortalType,
@@ -606,6 +715,7 @@ func GenerateJSON(portal PortalInfo, probes ProbeResults, bypasses []bypass.Resu
 		report.Bypasses = append(report.Bypasses, jsonBypass{
 			Method:      string(r.Method),
 			Success:     r.Success,
+			Finding:     r.Finding,
 			Severity:    r.Severity,
 			Impact:      r.Impact,
 			Details:     r.Details,

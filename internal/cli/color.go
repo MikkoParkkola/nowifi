@@ -11,7 +11,7 @@ import (
 )
 
 var useColor = func() bool {
-	return term.IsTerminal(int(os.Stdout.Fd()))
+	return term.IsTerminal(int(os.Stdout.Fd())) && os.Getenv("NO_COLOR") == ""
 }()
 
 func green(s string) string {

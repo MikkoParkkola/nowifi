@@ -11,17 +11,23 @@ package tunnel
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/MikkoParkkola/nowifi/internal/config"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/toolchain"
 )
@@ -83,8 +89,10 @@ func (h *Handle) Stop() {
 		return
 	}
 
-	// Try graceful termination first.
-	_ = h.Process.Process.Kill()
+	// Try graceful termination first so sudo can forward it to its child.
+	if err := h.Process.Process.Signal(syscall.SIGTERM); err != nil {
+		_ = h.Process.Process.Kill()
+	}
 
 	// Wait up to 5 seconds for process to exit.
 	done := make(chan error, 1)
@@ -94,12 +102,63 @@ func (h *Handle) Stop() {
 
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(2 * time.Second):
 		// Force kill if still running.
 		_ = h.Process.Process.Kill()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
 	}
 
 	h.Active = false
+}
+
+// splitChiselAuth separates user:password credentials from a chisel URL.
+func splitChiselAuth(serverURL string) (string, string) {
+	u, err := url.Parse(serverURL)
+	if err != nil || u.User == nil {
+		return serverURL, ""
+	}
+	pass, _ := u.User.Password()
+	auth := u.User.Username() + ":" + pass
+	u.User = nil
+	return u.String(), auth
+}
+
+// chiselClientArgs extracts the credential and pinning options from a URL.
+func chiselClientArgs(raw string) (string, string, []string, error) {
+	clean, auth := splitChiselAuth(raw)
+	u, err := url.Parse(clean)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("invalid URL")
+	}
+	q := u.Query()
+	fp, ca := q.Get("nowifi_fp"), q.Get("nowifi_ca")
+	if fp == "" && ca == "" {
+		return clean, auth, nil, nil
+	}
+	var args []string
+	if fp != "" {
+		if _, err := base64.StdEncoding.DecodeString(fp); err != nil {
+			return "", "", nil, fmt.Errorf("invalid host key fingerprint")
+		}
+		args = append(args, "--fingerprint", fp)
+	}
+	if ca != "" {
+		if _, err := hex.DecodeString(ca); err != nil {
+			return "", "", nil, fmt.Errorf("invalid certificate id")
+		}
+		path := filepath.Join(config.Dir(), "vps", ca+".pem")
+		if _, err := os.Stat(path); err != nil {
+			return "", "", nil, fmt.Errorf("pinned certificate %s is missing", path)
+		}
+		args = append(args, "--tls-ca", path, "--sni", "nowifi-vps.invalid")
+	}
+	q.Del("nowifi_fp")
+	q.Del("nowifi_ca")
+	u.RawQuery = q.Encode()
+	return u.String(), auth, args, nil
 }
 
 // StartChisel starts a chisel client connecting to a server URL, creating
@@ -108,6 +167,10 @@ func (h *Handle) Stop() {
 func StartChisel(serverURL string, localPort int, timeout time.Duration) (*Handle, error) {
 	// Validate server URL before passing to exec.Command.
 	serverURL, err := platform.ValidateURL(serverURL)
+	if err != nil {
+		return nil, fmt.Errorf("chisel server: invalid URL")
+	}
+	serverURL, auth, pinArgs, err := chiselClientArgs(serverURL)
 	if err != nil {
 		return nil, fmt.Errorf("chisel server: %w", err)
 	}
@@ -124,7 +187,13 @@ func StartChisel(serverURL string, localPort int, timeout time.Duration) (*Handl
 		localPort = 1080
 	}
 
-	cmd := exec.CommandContext(context.Background(), chiselPath, "client", serverURL, fmt.Sprintf("%d:socks", localPort))
+	args := append([]string{"client"}, pinArgs...)
+	args = append(args, serverURL, fmt.Sprintf("%d:socks", localPort))
+	cmd := exec.CommandContext(context.Background(), chiselPath, args...)
+	if auth != "" {
+		// Keep the credential out of the process list.
+		cmd.Env = append(os.Environ(), "AUTH="+auth)
+	}
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 

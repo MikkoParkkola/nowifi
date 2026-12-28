@@ -83,6 +83,7 @@ func StartConnectIPTunnel(cfg ConnectIPConfig) (*Handle, error) {
 	if clientInsecureTLSForTest {
 		tlsConf.InsecureSkipVerify = true //nolint:gosec // test-only
 	}
+	applyPin(tlsConf, cfg.ServerURL)
 
 	quicConf := &quic.Config{
 		EnableDatagrams: true,
@@ -127,9 +128,7 @@ func StartConnectIPTunnel(cfg ConnectIPConfig) (*Handle, error) {
 		Proto:  "connect-ip",
 		Host:   sni,
 		URL:    &url.URL{Host: sni},
-		Header: http.Header{
-			http3.CapsuleProtocolHeader: []string{"?1"},
-		},
+		Header: capsuleHeader(cfg.ServerURL),
 	}); err != nil {
 		_ = qconn.CloseWithError(0, "")
 		return nil, fmt.Errorf("connect-ip: send request: %w", err)

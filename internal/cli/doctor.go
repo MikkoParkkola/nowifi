@@ -10,10 +10,11 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"runtime"
 	"time"
 
+	"github.com/MikkoParkkola/nowifi/internal/config"
+	"github.com/MikkoParkkola/nowifi/internal/guard"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/toolchain"
 	"github.com/spf13/cobra"
@@ -26,13 +27,10 @@ var doctorCmd = &cobra.Command{
 	Short: "Check system health and diagnose common issues",
 	Long: `Check system health and diagnose common issues.
 
-Quick non-interactive health check. Shows OK/FAIL for each item:
-  - Go runtime and OS
-  - WiFi connection
-  - Sudo access
-  - External tools
-  - DNS resolution
-  - Internet reachability`,
+Quick non-interactive health check. Required checks cover what nowifi needs
+to run. Optional checks cover privileges, external tools, and connectivity,
+and explain what each missing item affects. The exit status is non-zero only
+when a required check fails.`,
 	Run: runDoctor,
 }
 
@@ -42,9 +40,19 @@ type doctorReport struct {
 }
 
 type doctorCheck struct {
-	Name   string `json:"name"`
-	OK     bool   `json:"ok"`
-	Detail string `json:"detail,omitempty"`
+	Name     string `json:"name"`
+	OK       bool   `json:"ok"`
+	Required bool   `json:"required"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+func requiredChecksOK(checks []doctorCheck) bool {
+	for _, c := range checks {
+		if c.Required && !c.OK {
+			return false
+		}
+	}
+	return true
 }
 
 func init() {
@@ -53,103 +61,112 @@ func init() {
 
 func runDoctor(cmd *cobra.Command, args []string) {
 	checks := collectDoctorChecks()
-	allOK := true
-	for _, c := range checks {
-		if !c.OK {
-			allOK = false
-			break
-		}
+	ok := requiredChecksOK(checks)
+	if !ok {
+		fail()
 	}
 
 	if doctorJSON {
 		enc := json.NewEncoder(cmd.OutOrStdout())
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(doctorReport{OK: allOK, Checks: checks}); err != nil {
+		if err := enc.Encode(doctorReport{OK: ok, Checks: checks}); err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "doctor json: %v\n", err)
+			fail()
 		}
 		return
 	}
 
 	fmt.Println("\nnowifi — Doctor")
+	printDoctorChecks(checks)
 	fmt.Println()
-
-	for _, c := range checks {
-		statusStr := green("OK")
-		if !c.OK {
-			statusStr = red("FAIL")
-		}
-		msg := fmt.Sprintf("  %-6s %s", statusStr, c.Name)
-		if c.Detail != "" {
-			msg += "  " + c.Detail
-		}
-		fmt.Println(msg)
-	}
-
-	// Summary.
-	fmt.Println()
-	if allOK {
-		fmt.Println("  All checks passed.")
+	if ok {
+		fmt.Println("  Ready. All required checks passed.")
 	} else {
-		fmt.Println("  Some checks failed. See above for details.")
+		fmt.Println("  Not ready. Fix the failed required checks above.")
 	}
 	fmt.Println()
 }
 
+func printDoctorChecks(checks []doctorCheck) {
+	for _, required := range []bool{true, false} {
+		title := "Optional"
+		if required {
+			title = "Required"
+		}
+		fmt.Printf("\n  %s\n", bold(title))
+		for _, c := range checks {
+			if c.Required != required {
+				continue
+			}
+			statusStr := green("OK  ")
+			if !c.OK {
+				statusStr = yellow("INFO")
+				if required {
+					statusStr = red("FAIL")
+				}
+			}
+			msg := fmt.Sprintf("  %s %s", statusStr, c.Name)
+			if c.Detail != "" {
+				msg += "  " + c.Detail
+			}
+			fmt.Println(msg)
+		}
+	}
+}
+
 func collectDoctorChecks() []doctorCheck {
-	checks := make([]doctorCheck, 0, 12)
-	add := func(label string, ok bool, detail string) {
+	checks := make([]doctorCheck, 0, 14)
+	required := func(label string, ok bool, detail string) {
+		checks = append(checks, doctorCheck{Name: label, OK: ok, Required: true, Detail: detail})
+	}
+	optional := func(label string, ok bool, detail string) {
 		checks = append(checks, doctorCheck{Name: label, OK: ok, Detail: detail})
 	}
 
-	// Go runtime.
-	add("Go runtime", true, fmt.Sprintf("Go %s, %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH))
-
-	// OS.
 	osOK := runtime.GOOS == "darwin" || runtime.GOOS == "linux"
-	add("Operating system", osOK, fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH))
+	required("Operating system", osOK, fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH))
 
-	// WiFi connected.
 	iface := flagInterface
+	if platform.InterfaceExists(iface) {
+		required("Network interface", true, iface)
+	} else {
+		required("Network interface", false, fmt.Sprintf("%q was not found; pass --interface", iface))
+	}
+
+	if _, err := config.Load(); err != nil {
+		required("Configuration", false, fmt.Sprintf("%s: %v", config.Path(), err))
+	} else {
+		required("Configuration", true, config.Path())
+	}
+
+	if _, err := os.Lstat(guard.DefaultJournalPath(config.Dir())); err == nil {
+		required("Leftover changes", false, "an earlier session left changes; run `sudo nowifi reset`")
+	} else {
+		required("Leftover changes", true, "none")
+	}
+
 	wifi, wifiErr := platform.GetWifiInfo(iface)
 	wifiOK := wifiErr == nil && wifi != nil
-	wifiDetail := fmt.Sprintf("interface %s", iface)
+	wifiDetail := "no Wi-Fi details; wired or unsupported adapter"
 	if wifiOK {
-		wifiDetail = fmt.Sprintf("%s on %s (%ddBm)", wifi.SSID, iface, wifi.RSSI)
-	} else if wifiErr != nil {
-		wifiDetail = fmt.Sprintf("%s: %v", iface, wifiErr)
+		wifiDetail = describeWifi(wifi, nil)
 	}
-	add("WiFi interface", wifiOK, wifiDetail)
+	optional("Wi-Fi connection", wifiOK, wifiDetail)
 
-	// Sudo access.
 	sudoOK := os.Geteuid() == 0
 	sudoDetail := "running as root"
 	if !sudoOK {
-		sudoDetail = "run with sudo for full functionality"
+		sudoDetail = "needed only for `sudo nowifi`, watch, reset, and crack"
 	}
-	add("Sudo access", sudoOK, sudoDetail)
+	optional("Administrator rights", sudoOK, sudoDetail)
 
-	// Core tools (use toolchain.FindTool for comprehensive lookup).
-	coreTools := []string{"chisel", "hysteria", "cloudflared"}
-	for _, t := range coreTools {
+	for _, t := range []string{"chisel", "hysteria", "cloudflared"} {
 		path := toolchain.FindTool(t)
-		ok := path != ""
 		detail := path
-		if !ok {
-			detail = "missing (nowifi tools -d)"
+		if path == "" {
+			detail = "missing; needed only for " + toolPurpose(t, "") + " (nowifi tools -d)"
 		}
-		add(fmt.Sprintf("Tool: %s", t), ok, detail)
-	}
-
-	// Optional tools.
-	optionalTools := []string{"iodine", "hans", "hashcat", "aircrack-ng"}
-	for _, t := range optionalTools {
-		path, lookErr := exec.LookPath(t)
-		ok := lookErr == nil
-		detail := path
-		if !ok {
-			detail = "optional, not installed"
-		}
-		add(fmt.Sprintf("Tool: %s", t), ok, detail)
+		optional("Tool: "+t, path != "", detail)
 	}
 
 	// DNS resolution.
@@ -162,9 +179,9 @@ func collectDoctorChecks() []doctorCheck {
 	}
 	dnsDetail := "cloudflare.com"
 	if !dnsOK {
-		dnsDetail = "cannot resolve cloudflare.com"
+		dnsDetail = "cannot resolve cloudflare.com (expected when offline or behind a portal)"
 	}
-	add("DNS resolution", dnsOK, dnsDetail)
+	optional("DNS resolution", dnsOK, dnsDetail)
 
 	// Internet reachability.
 	inetOK := false
@@ -183,7 +200,7 @@ func collectDoctorChecks() []doctorCheck {
 	if !inetOK {
 		inetDetail = "connectivity check failed (expected behind captive portal)"
 	}
-	add("Internet reachable", inetOK, inetDetail)
+	optional("Internet reachable", inetOK, inetDetail)
 
 	return checks
 }

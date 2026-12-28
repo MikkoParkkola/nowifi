@@ -205,7 +205,7 @@ func probeTLSReachable(ctx context.Context, dialer *net.Dialer, addr string, exp
 		d.Timeout = 5 * time.Second
 	}
 
-	rawConn, err := d.DialContext(ctx, "tcp", addr)
+	rawConn, err := probeDial(ctx, d, "tcp", addr)
 	if err != nil {
 		return false
 	}
@@ -316,6 +316,9 @@ func probeRandomTokenHTTPS(ctx context.Context, dialer *net.Dialer) bool {
 	}
 	if dialer != nil {
 		transport.DialContext = dialer.DialContext
+	}
+	if dial, ok := ctx.Value(dialKey{}).(dialFunc); ok {
+		transport.DialContext = dial
 	}
 	client := &http.Client{
 		Transport: transport,

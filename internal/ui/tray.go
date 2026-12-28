@@ -20,13 +20,13 @@ func RunTray(dashboardPort int) {
 		systray.SetTitle("NW")
 		systray.SetTooltip("nowifi -- No WiFi? Now WiFi.")
 
-		mAudit := systray.AddMenuItem("Run Audit", "Run full audit pipeline (sudo)")
+		mAudit := systray.AddMenuItem("Check Connection", "Refresh network and portal status")
 		mDiagnose := systray.AddMenuItem("Diagnose", "Read-only network assessment")
 		mProbe := systray.AddMenuItem("Probe Only", "Probe protocols only")
 		systray.AddSeparator()
 		mDashboard := systray.AddMenuItem("Open Dashboard", fmt.Sprintf("http://127.0.0.1:%d", dashboardPort))
 		systray.AddSeparator()
-		mReset := systray.AddMenuItem("Reset Network", "Emergency network cleanup")
+		mReset := systray.AddMenuItem("Clear Results", "Clear the dashboard results")
 		systray.AddSeparator()
 		mQuit := systray.AddMenuItem("Quit", "Exit nowifi menubar")
 
@@ -35,15 +35,15 @@ func RunTray(dashboardPort int) {
 				select {
 				case <-mAudit.ClickedCh:
 					go func() {
-						AppendLog("Menubar: Run Audit triggered")
+						AppendLog("Menubar: Check Connection triggered")
 						state.mu.Lock()
 						if state.Status == "idle" || state.Status == "error" {
 							state.Status = "probing"
 							state.mu.Unlock()
-							runAuditBackground()
+							runCheckBackground()
 						} else {
 							state.mu.Unlock()
-							AppendLog("Menubar: busy, ignoring audit request")
+							AppendLog("Menubar: busy, ignoring check request")
 						}
 					}()
 
@@ -82,8 +82,9 @@ func RunTray(dashboardPort int) {
 
 				case <-mReset.ClickedCh:
 					go func() {
-						AppendLog("Menubar: Reset triggered")
-						runResetBackground()
+						if !clearResults() {
+							AppendLog("Menubar: busy, cannot clear results")
+						}
 					}()
 
 				case <-mQuit.ClickedCh:

@@ -41,6 +41,7 @@ import (
 // H3UnifiedServer is an HTTP/3 tunnel server supporting Extended CONNECT
 // and WebTransport alongside plain CONNECT.
 type H3UnifiedServer struct {
+	policy   serverPolicy
 	h3Server *http3.Server
 	wtServer *webtransport.Server
 	udpConn  *net.UDPConn
@@ -51,6 +52,10 @@ type H3UnifiedServer struct {
 
 // ListenH3Unified starts the unified HTTP/3 server and returns it.
 func ListenH3Unified(cfg HTTP3ServerConfig) (*H3UnifiedServer, error) {
+	policy, err := newServerPolicy(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Listen == "" {
 		cfg.Listen = "0.0.0.0:443"
 	}
@@ -75,6 +80,7 @@ func ListenH3Unified(cfg HTTP3ServerConfig) (*H3UnifiedServer, error) {
 	}
 
 	srv := &H3UnifiedServer{
+		policy:  policy,
 		udpConn: pc,
 		addr:    pc.LocalAddr().String(),
 	}
@@ -84,7 +90,7 @@ func ListenH3Unified(cfg HTTP3ServerConfig) (*H3UnifiedServer, error) {
 
 	// WebTransport server wraps the HTTP/3 server.
 	srv.h3Server = &http3.Server{
-		Handler:         mux,
+		Handler:         policy.requireAuth(mux),
 		TLSConfig:       tlsConf,
 		QUICConfig:      &quic.Config{EnableDatagrams: true},
 		EnableDatagrams: true,
@@ -169,8 +175,7 @@ func (s *H3UnifiedServer) handleExtendedConnect(w http.ResponseWriter, r *http.R
 	// Dial the TCP target.
 	dialCtx, dialCancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer dialCancel()
-	var d net.Dialer
-	upstream, err := d.DialContext(dialCtx, "tcp", target)
+	upstream, err := s.policy.dial(dialCtx, target)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("dial %s: %v", target, err), http.StatusBadGateway)
 		return
@@ -235,8 +240,7 @@ func (s *H3UnifiedServer) handleWTStream(str *webtransport.Stream, maxStreamIdle
 	// Dial the target.
 	dialCtx, dialCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer dialCancel()
-	var d net.Dialer
-	upstream, err := d.DialContext(dialCtx, "tcp", target)
+	upstream, err := s.policy.dial(dialCtx, target)
 	if err != nil {
 		return
 	}

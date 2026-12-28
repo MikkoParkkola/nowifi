@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/MikkoParkkola/nowifi/internal/platform"
 )
 
 // ---------------------------------------------------------------------------
@@ -52,7 +54,7 @@ func trySecondaryIfaceBypass(config *Config, _ *ProbeResults) Result {
 
 	primaryIface := config.Interface
 	if primaryIface == "" {
-		primaryIface = "en0"
+		primaryIface = platform.DefaultInterface()
 	}
 
 	candidates := findSecondaryInterfaces(primaryIface)

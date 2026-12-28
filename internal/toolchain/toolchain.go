@@ -23,6 +23,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/MikkoParkkola/nowifi/internal/config"
 )
 
 // ToolDir is the default directory for downloaded tool binaries.
@@ -282,7 +284,7 @@ func ListTools() map[string]ToolStatus {
 // ---------------------------------------------------------------------------
 
 func homeDir() string {
-	h, err := os.UserHomeDir()
+	h, err := config.HomeDir()
 	if err != nil {
 		return "/tmp"
 	}

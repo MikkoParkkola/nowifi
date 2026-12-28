@@ -5,6 +5,7 @@ package failreport
 
 import (
 	"bytes"
+	"io"
 	"regexp"
 	"strings"
 	"testing"
@@ -93,7 +94,7 @@ func TestRedactMAC(t *testing.T) {
 func TestIssueBody_ContainsSolveItDetail(t *testing.T) {
 	san := Sanitize(samplePackage())
 	body := IssueBody(san, "Nordic Sky")
-	for _, want := range []string{"panasonic_nordic_sky", "Nordic Sky", "mac_clone_idle", "dns_tunnel", "swagger.json", "quota", "172.19.248.1"} {
+	for _, want := range []string{"panasonic_nordic_sky", "mac_clone_idle", "dns_tunnel", "swagger.json", "quota", "172.19.248.1"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("issue body missing %q", want)
 		}
@@ -200,4 +201,34 @@ func TestMaybeOfferPending_ConsentYesAndNo(t *testing.T) {
 			t.Errorf("expected a pending notice, got: %q", out.String())
 		}
 	})
+}
+
+func TestOfferPreviewsAndRemembersRefusal(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	config.InvalidateCache()
+	origNet, origInt, origSub := hasInternet, isInteractive, submitFunc
+	defer func() { hasInternet, isInteractive, submitFunc = origNet, origInt, origSub }()
+	hasInternet = func() bool { return true }
+	isInteractive = func(io.Reader) bool { return true }
+	submitFunc = func(string, string) (string, error) { t.Fatal("submitted after refusal"); return "", nil }
+	_, _ = Enqueue(samplePackage(), "Nordic Sky")
+
+	var out bytes.Buffer
+	_ = MaybeOfferPending(strings.NewReader("n\n"), &out)
+	if !strings.Contains(out.String(), "## Environment") {
+		t.Error("prompt did not preview the report body")
+	}
+	if strings.Contains(out.String(), "Nordic Sky") {
+		t.Error("report includes the network name")
+	}
+	out.Reset()
+	_ = MaybeOfferPending(strings.NewReader("n\n"), &out)
+	if out.Len() != 0 {
+		t.Errorf("declined report offered again: %q", out.String())
+	}
+	hasInternet = func() bool { return false }
+	_ = Review(strings.NewReader(""), &out)
+	if !strings.Contains(out.String(), "offline") {
+		t.Errorf("offline review was silent: %q", out.String())
+	}
 }

@@ -47,6 +47,7 @@ func startServerClient(t *testing.T, echoAddr string) (clientUDPAddr string, sto
 	t.Helper()
 
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: echoAddr,
 		Logger:    silentLogger,
@@ -58,6 +59,7 @@ func startServerClient(t *testing.T, echoAddr string) (clientUDPAddr string, sto
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -217,6 +219,7 @@ func TestSizeEdge_OversizeServerTruncates(t *testing.T) {
 	const smallMTU = 16
 
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: echoAddr,
 		MTU:       smallMTU,
@@ -230,6 +233,7 @@ func TestSizeEdge_OversizeServerTruncates(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -269,6 +273,7 @@ func TestSizeEdge_65507Truncated(t *testing.T) {
 	// Custom client with tiny MTU to simulate truncation at client side.
 	const tinyMTU = 8
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: echoAddr,
 		Logger:    silentLogger,
@@ -281,6 +286,7 @@ func TestSizeEdge_65507Truncated(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -321,6 +327,7 @@ func TestReconnect(t *testing.T) {
 
 	// Start server.
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: echoAddr,
 		Logger:    silentLogger,
@@ -332,6 +339,7 @@ func TestReconnect(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
@@ -357,6 +365,7 @@ func TestReconnect(t *testing.T) {
 
 	// Restart server on the SAME address.
 	srv2 := &Server{
+		Token:     testToken,
 		HTTPAddr:  srvAddr, // reuse same addr
 		UDPTarget: echoAddr,
 		Logger:    silentLogger,
@@ -387,6 +396,7 @@ func TestServerServe_ListensOnEphemeralPort(t *testing.T) {
 	defer echoStop()
 
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: echoAddr,
 		Logger:    silentLogger,
@@ -408,6 +418,7 @@ func TestClientStart_ListensOnEphemeralPort(t *testing.T) {
 	defer echoStop()
 
 	srv := &Server{
+		Token:     testToken,
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: echoAddr,
 		Logger:    silentLogger,
@@ -420,6 +431,7 @@ func TestClientStart_ListensOnEphemeralPort(t *testing.T) {
 
 	wsURL := "ws://" + srvAddr + "/udp"
 	cli := &Client{
+		Token:         testToken,
 		UDPListenAddr: "127.0.0.1:0",
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,

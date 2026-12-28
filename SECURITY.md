@@ -46,9 +46,9 @@ Security researchers who report valid vulnerabilities will be credited in the re
 
 | Version | Supported |
 |---------|-----------|
-| 0.14.x  | Yes       |
-| 0.13.x  | Security fixes only |
-| < 0.13  | No        |
+| 0.16.x  | Yes       |
+| 0.15.x  | Security fixes only |
+| < 0.15  | No        |
 
 ## Maintainer Regression Checklist
 

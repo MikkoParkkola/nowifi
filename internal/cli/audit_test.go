@@ -400,22 +400,15 @@ func TestAssessMethods_CaptiveOnly(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// tunnelCloser
+// onceCloser
 // ---------------------------------------------------------------------------
 
-type mockTunnel struct{ stopped bool }
-
-func (m *mockTunnel) Stop() { m.stopped = true }
-
-func TestTunnelCloser(t *testing.T) {
-	m := &mockTunnel{}
-	tc := tunnelCloser{h: m}
-	err := tc.Close()
-
-	if err != nil {
-		t.Errorf("Close() returned error: %v", err)
-	}
-	if !m.stopped {
-		t.Error("expected Stop() to be called")
+func TestOnceCloser(t *testing.T) {
+	calls := 0
+	c := &onceCloser{fn: func() { calls++ }}
+	_ = c.Close()
+	_ = c.Close()
+	if calls != 1 {
+		t.Errorf("cleanup ran %d times, want 1", calls)
 	}
 }

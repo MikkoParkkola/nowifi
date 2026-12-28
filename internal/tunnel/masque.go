@@ -78,6 +78,7 @@ func StartMASQUETunnel(serverURL string, localPort int, timeout time.Duration) (
 	if clientInsecureTLSForTest {
 		tlsConf.InsecureSkipVerify = true //nolint:gosec // test-only
 	}
+	applyPin(tlsConf, serverURL)
 
 	quicConf := &quic.Config{
 		EnableDatagrams: true,
@@ -124,12 +125,14 @@ func StartMASQUETunnel(serverURL string, localPort int, timeout time.Duration) (
 		stop:      make(chan struct{}),
 		wg:        &sync.WaitGroup{},
 	}
+	bindConn(cc, serverURL)
 	h.wg.Add(1)
 	go serveMASQUEForwarder(listener, cc, h.stop, h.wg)
 
 	h.extraStop = func() {
 		_ = listener.Close()
 		_ = qconn.CloseWithError(0, "client shutdown")
+		connServers.Delete(cc)
 	}
 	return h, nil
 }
@@ -216,9 +219,7 @@ func handleMASQUESocks(client net.Conn, cc *http3.ClientConn) {
 		Proto:  "connect-tcp",
 		Host:   target,
 		URL:    &url.URL{Host: target},
-		Header: http.Header{
-			http3.CapsuleProtocolHeader: []string{"?1"},
-		},
+		Header: capsuleHeader(connServer(cc)),
 	}); err != nil {
 		rstr.CancelWrite(0)
 		socks5SendFail(client)

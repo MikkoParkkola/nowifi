@@ -178,7 +178,7 @@ func launchCloudflaredProcess(ctx context.Context, localTarget string, ttlHours 
 func SetupCloudflareQuickTunnelWithOpts(ctx context.Context, opts CreateOpts) (*Info, func(), error) {
 	target := opts.Target
 	if target == "" {
-		target = "http://localhost:8080"
+		return nil, nil, errors.New("choose the local service to expose with --target (for example --target http://localhost:8080)")
 	}
 
 	if opts.Extra["udp"] != "true" {
@@ -203,9 +203,14 @@ func SetupCloudflareQuickTunnelWithOpts(ctx context.Context, opts CreateOpts) (*
 		udpTarget = target
 	}
 
+	token, err := generateWorkerToken()
+	if err != nil {
+		return nil, nil, fmt.Errorf("udpws credential: %w", err)
+	}
 	srv := &udpws.Server{
 		HTTPAddr:  "127.0.0.1:0",
 		UDPTarget: udpTarget,
+		Token:     token,
 	}
 	wsListenAddr, wsStop, err := srv.Serve()
 	if err != nil {
@@ -228,6 +233,7 @@ func SetupCloudflareQuickTunnelWithOpts(ctx context.Context, opts CreateOpts) (*
 	info.Extra["udp_mode"] = "true"
 	info.Extra["udp_listen"] = wsListenAddr
 	info.Extra["udp_target"] = udpTarget
+	info.Extra["udp_token"] = token
 
 	if saveErr := SaveServer(info); saveErr != nil {
 		wsStop()

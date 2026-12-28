@@ -1,22 +1,24 @@
+# Releases are published by .github/workflows/release.yml. This file mirrors
+# that workflow's targets, flags, and archive names.
 version: 2
 
 builds:
   - main: ./cmd/nowifi
-    binary: nowifi
+    binary: nowifi-{{ .Os }}-{{ .Arch }}
     goos: [darwin, linux]
     goarch: [amd64, arm64]
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
     ldflags:
       - -s -w -X main.version={{.Version}}
 
 archives:
-  - format: tar.gz
-
-brews:
-  - repository:
-      owner: MikkoParkkola
-      name: homebrew-tap
-    homepage: https://github.com/MikkoParkkola/nowifi
-    description: "WiFi security assessment tool — 43 techniques (35 portal bypass + 4 WPA crack + 4 smart crack)"
+  - formats: [tar.gz]
+    name_template: "nowifi-{{ .Os }}-{{ .Arch }}"
+    files:
+      - none*
 
 checksum:
-  name_template: checksums.txt
+  name_template: checksums.sha256

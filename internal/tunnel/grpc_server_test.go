@@ -15,8 +15,10 @@ import (
 
 func TestGRPCTunnelHealthCheck(t *testing.T) {
 	srv, err := ListenGRPCTunnel(HTTP3ServerConfig{
-		Listen:   "127.0.0.1:0",
-		Hostname: "test.local",
+		AuthToken:           "test-token-0123456789",
+		AllowPrivateTargets: true,
+		Listen:              "127.0.0.1:0",
+		Hostname:            "test.local",
 	})
 	if err != nil {
 		t.Fatalf("ListenGRPCTunnel: %v", err)
@@ -43,6 +45,7 @@ func TestGRPCTunnelHealthCheck(t *testing.T) {
 		t.Fatalf("health request: %v", reqErr)
 	}
 	req.Header.Set("Content-Type", "application/grpc")
+	req.Header.Set("Authorization", "Bearer test-token-0123456789")
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("health check: %v", err)
@@ -90,8 +93,10 @@ func TestGRPCTunnelE2E(t *testing.T) {
 
 	// Start gRPC tunnel server.
 	srv, err := ListenGRPCTunnel(HTTP3ServerConfig{
-		Listen:   "127.0.0.1:0",
-		Hostname: "test.local",
+		AuthToken:           "test-token-0123456789",
+		AllowPrivateTargets: true,
+		Listen:              "127.0.0.1:0",
+		Hostname:            "test.local",
 	})
 	if err != nil {
 		t.Fatalf("ListenGRPCTunnel: %v", err)
@@ -129,6 +134,7 @@ func TestGRPCTunnelE2E(t *testing.T) {
 		t.Fatalf("grpc request build: %v", reqErr)
 	}
 	req.Header.Set("Content-Type", "application/grpc")
+	req.Header.Set("Authorization", "Bearer test-token-0123456789")
 	req.Header.Set("TE", "trailers")
 
 	resp, err := client.Do(req)

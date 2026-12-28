@@ -37,11 +37,8 @@ import (
 // stream and the TCP socket. Closes the stream on any error.
 //
 // The server accepts a TLS certificate + key (PEM files). If either path is
-// empty, it auto-generates a self-signed cert. Self-signed certs work
-// because the client's handshake path does not enforce CA validation (the
-// nowifi client accepts the server's cert by hostname pinning or raw public
-// key — not by CA chain, since captive networks often interfere with CA
-// revocation checks). For production, pass a real Let's Encrypt cert.
+// empty, it auto-generates a self-signed cert, which clients must pin.
+// Every client must present AuthToken.
 // ----------------------------------------------------------------------------
 
 // HTTP3ServerConfig controls server startup.
@@ -57,6 +54,10 @@ type HTTP3ServerConfig struct {
 	// MaxStreamIdle kills a stream that sees no traffic for this duration.
 	// Zero means no idle timeout (streams live as long as the TCP peer holds them).
 	MaxStreamIdle time.Duration
+	// AuthToken is the credential every client must present. Required.
+	AuthToken string
+	// AllowPrivateTargets permits forwarding to private and local addresses.
+	AllowPrivateTargets bool
 }
 
 // HTTP3Server is a running tunnel server. Call Close to stop.
@@ -65,11 +66,16 @@ type HTTP3Server struct {
 	wg       sync.WaitGroup
 	stop     chan struct{}
 	closeOnc sync.Once
+	policy   serverPolicy
 }
 
 // ListenHTTP3Tunnel starts the server and returns it. It accepts new
 // connections in the background until Close is called.
 func ListenHTTP3Tunnel(cfg HTTP3ServerConfig) (*HTTP3Server, error) {
+	policy, err := newServerPolicy(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Listen == "" {
 		cfg.Listen = "0.0.0.0:443"
 	}
@@ -107,6 +113,7 @@ func ListenHTTP3Tunnel(cfg HTTP3ServerConfig) (*HTTP3Server, error) {
 	srv := &HTTP3Server{
 		listener: ln,
 		stop:     make(chan struct{}),
+		policy:   policy,
 	}
 	srv.wg.Add(1)
 	go srv.acceptLoop(cfg.MaxStreamIdle)
@@ -185,7 +192,7 @@ func (s *HTTP3Server) handleConn(conn *quic.Conn, maxStreamIdle time.Duration) {
 		s.wg.Add(1)
 		go func(str *quic.Stream) {
 			defer s.wg.Done()
-			handleTunnelStream(str, maxStreamIdle)
+			handleTunnelStream(str, maxStreamIdle, s.policy)
 		}(stream)
 	}
 }
@@ -193,13 +200,15 @@ func (s *HTTP3Server) handleConn(conn *quic.Conn, maxStreamIdle time.Duration) {
 // handleTunnelStream reads the protocol header from str, dials the requested
 // TCP target, and bridges bytes between the stream and the TCP connection
 // until either side closes.
-func handleTunnelStream(str *quic.Stream, maxStreamIdle time.Duration) {
+func handleTunnelStream(str *quic.Stream, maxStreamIdle time.Duration, policy serverPolicy) {
 	defer func() { _ = str.Close() }()
 
 	// Read header: uint16 len + host:port.
+	headerWait := 10 * time.Second
 	if maxStreamIdle > 0 {
-		_ = str.SetReadDeadline(time.Now().Add(maxStreamIdle))
+		headerWait = maxStreamIdle
 	}
+	_ = str.SetReadDeadline(time.Now().Add(headerWait))
 	lenBuf := make([]byte, 2)
 	if _, err := io.ReadFull(str, lenBuf); err != nil {
 		return
@@ -212,7 +221,10 @@ func handleTunnelStream(str *quic.Stream, maxStreamIdle time.Duration) {
 	if _, err := io.ReadFull(str, targetBuf); err != nil {
 		return
 	}
-	target := string(targetBuf)
+	target, ok := policy.streamTarget(string(targetBuf))
+	if !ok {
+		return
+	}
 	if err := validateTargetHostPort(target); err != nil {
 		return
 	}
@@ -220,8 +232,7 @@ func handleTunnelStream(str *quic.Stream, maxStreamIdle time.Duration) {
 	// Dial the target.
 	dialCtx, dialCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer dialCancel()
-	var d net.Dialer
-	upstream, err := d.DialContext(dialCtx, "tcp", target)
+	upstream, err := policy.dial(dialCtx, target)
 	if err != nil {
 		return
 	}
@@ -250,8 +261,8 @@ func validateTargetHostPort(s string) error {
 	if host == "" || port == "" {
 		return fmt.Errorf("empty host or port in %q", s)
 	}
-	// Refuse link-local / loopback-by-name to reduce accidental server SSRF
-	// exposure. Explicit IP loopback is allowed for testing.
+	// Refuse localhost by name. Resolved addresses are checked in
+	// serverPolicy.dial.
 	switch host {
 	case "localhost":
 		return errors.New("localhost targets disabled")

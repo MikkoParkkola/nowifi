@@ -39,6 +39,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MikkoParkkola/nowifi/internal/config"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/toolchain"
 )
@@ -95,7 +96,7 @@ type Result struct {
 // ---------------------------------------------------------------------------
 
 func captureDir() string {
-	home, err := os.UserHomeDir()
+	home, err := config.HomeDir()
 	if err != nil {
 		home = "/tmp"
 	}
@@ -2102,7 +2103,7 @@ func findWpaCli() (string, error) {
 // FindWordlists finds available wordlists on the system.
 // Returns paths sorted by preference (rockyou first).
 func FindWordlists() []string {
-	home, _ := os.UserHomeDir()
+	home, _ := config.HomeDir()
 	if home == "" {
 		home = "/tmp"
 	}
@@ -2169,6 +2170,9 @@ func FindWordlists() []string {
 //  8. Smart brute force (stage 5) -- masks + rules for common patterns
 //  9. Online brute force          -- last resort, no monitor mode needed
 func RunCrack(iface, targetSSID, wordlist string, timeout time.Duration) ([]Result, error) {
+	if strings.TrimSpace(targetSSID) == "" {
+		return nil, fmt.Errorf("a target SSID is required")
+	}
 	var results []Result
 
 	// Step 1: Scan for targets.
@@ -2204,18 +2208,6 @@ func RunCrack(iface, targetSSID, wordlist string, timeout time.Duration) ([]Resu
 				Details: fmt.Sprintf("Target SSID '%s' not found. Visible networks: %s", targetSSID, strings.Join(ssids, ", ")),
 			})
 			return results, nil
-		}
-	} else {
-		// Pick WPA/WPA2 target with strongest signal.
-		for i := range targets {
-			sec := strings.ToLower(targets[i].Security)
-			if strings.Contains(sec, "wpa") || strings.Contains(sec, "wpa2") {
-				target = &targets[i]
-				break
-			}
-		}
-		if target == nil {
-			target = &targets[0]
 		}
 	}
 

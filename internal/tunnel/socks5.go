@@ -21,9 +21,9 @@ import (
 
 // socks5Reply constants for SOCKS5 response codes.
 var (
-	socks5Success       = []byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
-	socks5GeneralFail   = []byte{0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
-	socks5CmdNotSupport = []byte{0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
+	socks5Success        = []byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
+	socks5GeneralFail    = []byte{0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
+	socks5CmdNotSupport  = []byte{0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
 	socks5AddrNotSupport = []byte{0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
 )
 

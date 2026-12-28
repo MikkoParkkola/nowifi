@@ -4,12 +4,17 @@
 package cli
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 
+	"github.com/MikkoParkkola/nowifi/internal/config"
 	"github.com/MikkoParkkola/nowifi/internal/tunnel"
 	"github.com/spf13/cobra"
 )
@@ -26,23 +31,25 @@ var (
 // length-prefixed "host:port" target followed by the tunneled payload.
 var serverListenCmd = &cobra.Command{
 	Use:   "listen",
-	Short: "Run the HTTP/3-ALPN tunnel server (peer for --http3-server clients)",
-	Long: `Run the HTTP/3-ALPN tunnel server.
+	Short: "Run an authenticated built-in tunnel server",
+	Long: `Run a built-in tunnel server for nowifi clients.
 
-Listens for QUIC connections with ALPN "h3" and bridges each bidi stream
-to its requested TCP target. Pairs with "nowifi" clients invoked with
---http3-server pointing at this instance.
+Clients must present this server's credential. A per-user credential is
+generated on first start and kept in ~/.nowifi/server/token. Set
+NOWIFI_TUNNEL_TOKEN to supply your own.
 
-Certificate: pass --cert and --key to use an existing TLS cert (e.g. from
-Let's Encrypt). Omit both to auto-generate a self-signed cert at startup.
-A self-signed cert is sufficient for tunneling because the payload is
-TLS-in-TLS end-to-end; the outer cert only has to look like a normal h3
-server cert to middleboxes.
+Forwarding to private and local addresses is refused unless you pass
+--allow-private-targets.
+
+Certificate: pass --cert and --key to use an existing TLS certificate
+(for example from Let's Encrypt). Omit both to use a self-signed
+certificate kept in ~/.nowifi/server/. Clients pin that certificate with
+the fingerprint printed at startup.
 
 Examples:
-  sudo nowifi server listen                                         # auto-cert, 0.0.0.0:443
-  sudo nowifi server listen --addr 0.0.0.0:8443                     # non-privileged port
-  nowifi server listen --cert fullchain.pem --key privkey.pem      # Let's Encrypt cert
+  sudo nowifi server listen
+  nowifi server listen --mode h2 --addr 0.0.0.0:8443
+  sudo nowifi server listen --cert fullchain.pem --key privkey.pem
   nowifi server listen --write-cert /tmp/self.crt --write-key /tmp/self.key --hostname h3.example.com
 `,
 	RunE: runServerListen,
@@ -52,15 +59,16 @@ var (
 	serverListenWriteCert string
 	serverListenWriteKey  string
 	serverListenMode      string
+	serverListenPrivate   bool
 )
 
 func init() {
 	serverListenCmd.Flags().StringVar(&serverListenAddr, "addr", "0.0.0.0:443",
-		"UDP listen address (default: 0.0.0.0:443)")
+		"Listen address (UDP for quic/h3/connectip, TCP otherwise)")
 	serverListenCmd.Flags().StringVar(&serverListenCert, "cert", "",
-		"TLS certificate PEM file (auto-generate if omitted)")
+		"TLS certificate PEM file (uses a stored self-signed certificate if omitted)")
 	serverListenCmd.Flags().StringVar(&serverListenKey, "key", "",
-		"TLS private key PEM file (auto-generate if omitted)")
+		"TLS private key PEM file (uses a stored self-signed key if omitted)")
 	serverListenCmd.Flags().StringVar(&serverListenHostname, "hostname", "nowifi.local",
 		"SNI hostname for auto-generated certs")
 	serverListenCmd.Flags().StringVar(&serverListenWriteCert, "write-cert", "",
@@ -68,7 +76,9 @@ func init() {
 	serverListenCmd.Flags().StringVar(&serverListenWriteKey, "write-key", "",
 		"Write a fresh self-signed key to this path and exit (use with --write-cert)")
 	serverListenCmd.Flags().StringVar(&serverListenMode, "mode", "quic",
-		`Server mode: "quic" (raw QUIC, #22), "h3" (MASQUE+WT, #27-28), "h2" (HTTP/2 CONNECT, #29), "sse" (SSE relay, #30), "grpc" (gRPC tunnel, #31), "connectip" (CONNECT-IP, #32), "all" (H2+SSE+gRPC on one port)`)
+		`Server mode: "quic" (raw QUIC, #22), "h3" (MASQUE+WT, #27-28), "h2" (HTTP/2 CONNECT, #29), "sse" (SSE relay, #30), "grpc" (gRPC tunnel, #31), "connectip" (CONNECT-IP, #32), "all" (H2+gRPC on one port, plus an experimental SSE relay)`)
+	serverListenCmd.Flags().BoolVar(&serverListenPrivate, "allow-private-targets", false,
+		"Allow clients to reach private and local addresses through this server")
 
 	serverCmd.AddCommand(serverListenCmd)
 }
@@ -90,14 +100,20 @@ func runServerListen(cmd *cobra.Command, _ []string) error {
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Wrote %s (cert) and %s (key) for %s\n",
 			serverListenWriteCert, serverListenWriteKey, serverListenHostname)
+		if pin, err := tunnel.CertFingerprint(serverListenWriteCert); err == nil {
+			fmt.Fprintf(cmd.OutOrStdout(), "Certificate pin: %s\n", pin)
+		}
 		return nil
 	}
 
-	cfg := tunnel.HTTP3ServerConfig{
-		Listen:   serverListenAddr,
-		CertFile: serverListenCert,
-		KeyFile:  serverListenKey,
-		Hostname: serverListenHostname,
+	switch serverListenMode {
+	case "quic", "h3", "h2", "sse", "grpc", "connectip", "all":
+	default:
+		return fmt.Errorf("unknown --mode %q (want quic, h3, h2, sse, grpc, connectip, or all)", serverListenMode)
+	}
+	cfg, err := prepareServerConfig(cmd)
+	if err != nil {
+		return err
 	}
 
 	switch serverListenMode {
@@ -225,7 +241,7 @@ func runAllModesServer(cmd *cobra.Command, cfg tunnel.HTTP3ServerConfig) error {
 
 	fmt.Fprintf(cmd.OutOrStdout(), "nowifi unified server listening on %s\n", srv.Addr())
 	fmt.Fprintln(cmd.OutOrStdout(), "Serving: HTTP/2 CONNECT (#29) + SSE relay (#30) + gRPC tunnel (#31)")
-	fmt.Fprintln(cmd.OutOrStdout(), "All protocols share one TLS port — one server does it all.")
+	fmt.Fprintln(cmd.OutOrStdout(), "Note: the SSE relay in this mode does not match the --sse-server client; use --mode sse for that.")
 	if serverListenCert == "" {
 		fmt.Fprintln(cmd.OutOrStdout(), "Using self-signed certificate (pass --cert/--key for a real cert)")
 	}
@@ -255,4 +271,86 @@ func runH3UnifiedServer(cmd *cobra.Command, cfg tunnel.HTTP3ServerConfig) error 
 	<-sigCh
 	fmt.Fprintln(cmd.OutOrStdout(), "\nshutting down...")
 	return nil
+}
+
+// prepareServerConfig loads or creates the per-user credential and certificate.
+func prepareServerConfig(cmd *cobra.Command) (tunnel.HTTP3ServerConfig, error) {
+	cfg := tunnel.HTTP3ServerConfig{
+		Listen:              serverListenAddr,
+		CertFile:            serverListenCert,
+		KeyFile:             serverListenKey,
+		Hostname:            serverListenHostname,
+		AllowPrivateTargets: serverListenPrivate,
+	}
+	if (cfg.CertFile == "") != (cfg.KeyFile == "") {
+		return cfg, fmt.Errorf("--cert and --key must be provided together")
+	}
+	dir := filepath.Join(config.Dir(), "server")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return cfg, fmt.Errorf("create %s: %w", dir, err)
+	}
+
+	token := strings.TrimSpace(os.Getenv("NOWIFI_TUNNEL_TOKEN"))
+	tokenPath := filepath.Join(dir, "token")
+	if token == "" {
+		if data, err := os.ReadFile(tokenPath); err == nil {
+			token = strings.TrimSpace(string(data))
+		}
+		if len(token) < tunnel.MinTokenLength {
+			var err error
+			if token, err = tunnel.GenerateToken(); err != nil {
+				return cfg, err
+			}
+			if err := os.WriteFile(tokenPath, []byte(token+"\n"), 0o600); err != nil {
+				return cfg, fmt.Errorf("save server credential: %w", err)
+			}
+		}
+	}
+	if len(token) < tunnel.MinTokenLength {
+		return cfg, fmt.Errorf("NOWIFI_TUNNEL_TOKEN must be at least %d characters", tunnel.MinTokenLength)
+	}
+	cfg.AuthToken = token
+
+	selfSigned := cfg.CertFile == ""
+	if selfSigned {
+		cfg.CertFile = filepath.Join(dir, "cert.pem")
+		cfg.KeyFile = filepath.Join(dir, "key.pem")
+		if !certUsable(cfg.CertFile, cfg.KeyFile) {
+			if err := tunnel.WriteSelfSignedCertFiles(serverListenHostname, cfg.CertFile, cfg.KeyFile); err != nil {
+				return cfg, fmt.Errorf("generate cert: %w", err)
+			}
+		}
+	}
+	pin, err := tunnel.CertFingerprint(cfg.CertFile)
+	if err != nil {
+		return cfg, err
+	}
+	out := cmd.OutOrStdout()
+	fmt.Fprintln(out, "Client credential and certificate pin for this server:")
+	fmt.Fprintf(out, "  nowifi config set tunnel_token %s\n", token)
+	if selfSigned {
+		fmt.Fprintf(out, "  nowifi config set tunnel_cert_pin %s\n", pin)
+	} else {
+		fmt.Fprintf(out, "  (optional pin) nowifi config set tunnel_cert_pin %s\n", pin)
+	}
+	if serverListenPrivate {
+		fmt.Fprintln(out, "Warning: clients may reach private and local addresses through this server.")
+	}
+	return cfg, nil
+}
+
+func certUsable(certPath, keyPath string) bool {
+	if _, err := os.Stat(keyPath); err != nil {
+		return false
+	}
+	data, err := os.ReadFile(certPath)
+	if err != nil {
+		return false
+	}
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return false
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	return err == nil && time.Now().Add(24*time.Hour).Before(cert.NotAfter)
 }

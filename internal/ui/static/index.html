@@ -176,11 +176,12 @@ noscript .noscript-msg{background:var(--bg-card);border:1px solid var(--yellow);
   <!-- Row 2: Action Buttons -->
   <div class="card">
     <div class="actions">
-      <button class="btn btn-audit" id="btn-audit" onclick="doAction('audit')">Run Audit</button>
+      <button class="btn btn-audit" id="btn-audit" title="Refresh network and portal status" onclick="doAction('check')">Check Connection</button>
       <button class="btn btn-diagnose" id="btn-diagnose" onclick="doAction('diagnose')">Diagnose</button>
       <button class="btn btn-probe" id="btn-probe" onclick="doAction('probe')">Probe Only</button>
-      <button class="btn btn-reset" id="btn-reset" onclick="doAction('reset')">Reset Network</button>
+      <button class="btn btn-reset" id="btn-reset" title="Clear the results shown here. Network settings are not changed." onclick="doAction('clear')">Clear Results</button>
     </div>
+    <div style="color:var(--text-muted);font-size:0.85rem;margin-top:10px">This dashboard is read-only. To change network settings, use <code>sudo nowifi</code> or <code>sudo nowifi reset</code> in a terminal.</div>
   </div>
 
   <!-- Row 3: Probes + Active Tunnel -->
@@ -230,7 +231,7 @@ noscript .noscript-msg{background:var(--bg-card);border:1px solid var(--yellow);
           </tr>
         </thead>
         <tbody id="methods-body">
-          <tr><td colspan="6" style="color:var(--text-muted);text-align:center;padding:24px">Run Diagnose or Audit to assess methods</td></tr>
+          <tr><td colspan="6" style="color:var(--text-muted);text-align:center;padding:24px">Run Diagnose to assess methods</td></tr>
         </tbody>
       </table>
     </div>
@@ -319,6 +320,7 @@ function updateUI(data) {
   document.getElementById('btn-audit').disabled = busy;
   document.getElementById('btn-diagnose').disabled = busy;
   document.getElementById('btn-probe').disabled = busy;
+  document.getElementById('btn-reset').disabled = busy;
 
   // WiFi info
   if (data.ssid) document.getElementById('wifi-ssid').textContent = data.ssid;
@@ -353,13 +355,19 @@ function updateUI(data) {
     document.getElementById('portal-vendor').textContent = data.portal.vendor || 'Unknown';
     const auth = data.portal.auth_methods;
     document.getElementById('portal-auth').textContent = (auth && auth.length) ? auth.join(', ') : 'N/A';
+  } else {
+    const det = document.getElementById('portal-detected');
+    det.className = 'info-value';
+    for (const id of ['portal-detected','portal-type','portal-vendor','portal-auth']) {
+      document.getElementById(id).textContent = '--';
+    }
   }
 
   // Probes
   if (data.probes) {
     const keys = ['dns','icmp','ipv6','cloudflare','quic','ntp','doh','whitelists','ports','tunnel_server'];
     for (const key of keys) {
-      const p = data.probes[key];
+      const p = data.probes[key] || {status:'pending', details:''};
       const el = document.getElementById('probe-'+key);
       const detEl = document.getElementById('probe-'+key+'-detail');
       if (el && p) {
@@ -399,6 +407,8 @@ function updateUI(data) {
         '</tr>';
     }
     document.getElementById('methods-body').innerHTML = rows;
+  } else {
+    document.getElementById('methods-body').innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;padding:24px">Run Diagnose to assess methods</td></tr>';
   }
 
   // Bypass results
@@ -418,6 +428,8 @@ function updateUI(data) {
         '</tr>';
     }
     document.getElementById('bypasses-body').innerHTML = rows;
+  } else {
+    document.getElementById('bypass-card').style.display = 'none';
   }
 
   // Log

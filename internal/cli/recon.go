@@ -114,7 +114,7 @@ Running 'recon' does NOT attempt any bypass — it's read-only.
 Examples:
   nowifi recon                    # Fingerprint current wifi, print JSON
   nowifi recon -o klm-2026.json   # Save to file
-  nowifi recon --iface en1        # Fingerprint specific interface`,
+  nowifi recon --interface en1    # Fingerprint specific interface`,
 	RunE: runRecon,
 }
 
@@ -122,7 +122,9 @@ func runRecon(cmd *cobra.Command, args []string) error {
 	outPath, _ := cmd.Flags().GetString("output")
 	iface, _ := cmd.Flags().GetString("iface")
 	if iface == "" {
-		iface = "en0" // macOS default; platform.GetDefaultInterface() would be better
+		iface = flagInterface
+	} else if _, err := platform.ValidateInterface(iface); err != nil {
+		return fmt.Errorf("--interface: %w", err)
 	}
 
 	report := buildReconReport(iface)
@@ -376,5 +378,7 @@ func inferReason(provider inflight.Provider, report *ReconReport) string {
 
 func init() {
 	reconCmd.Flags().StringP("output", "o", "", "Write JSON to this file instead of stdout")
-	reconCmd.Flags().String("iface", "", "Network interface (default: en0)")
+	reconCmd.Flags().String("iface", "", "Alias for --interface")
+	_ = reconCmd.Flags().MarkHidden("iface")
+	reconCmd.Flags().Bool("json", true, "Print the report as JSON (the only recon format)")
 }

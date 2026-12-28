@@ -7,7 +7,7 @@
 // application that polls /api/state via htmx for real-time updates. It
 // binds to 127.0.0.1 only for security.
 //
-// Background goroutines (audit, diagnose, probe, reset) update the shared
+// Background goroutines (check, diagnose, probe) update the shared
 // State struct, which the dashboard renders via JSON polling.
 package ui
 
@@ -144,6 +144,29 @@ func AppendLog(msg string) {
 	}
 }
 
+var (
+	ifaceMu   sync.RWMutex
+	ifaceName string
+)
+
+// SetInterface selects the network interface the dashboard inspects.
+func SetInterface(name string) {
+	ifaceMu.Lock()
+	ifaceName = name
+	ifaceMu.Unlock()
+}
+
+func iface() string {
+	ifaceMu.RLock()
+	name := ifaceName
+	ifaceMu.RUnlock()
+	if name == "" {
+		name = platform.DefaultInterface()
+		SetInterface(name)
+	}
+	return name
+}
+
 // Serve starts the web dashboard on the given port, bound to 127.0.0.1.
 func Serve(port int) error {
 	mux := http.NewServeMux()
@@ -172,10 +195,10 @@ func Serve(port int) error {
 	mux.HandleFunc("/api/state", handleState)
 
 	// Action endpoints.
-	mux.HandleFunc("/api/audit", handleAudit)
+	mux.HandleFunc("/api/check", handleCheck)
 	mux.HandleFunc("/api/diagnose", handleDiagnose)
 	mux.HandleFunc("/api/probe", handleProbe)
-	mux.HandleFunc("/api/reset", handleReset)
+	mux.HandleFunc("/api/clear", handleClear)
 
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	fmt.Printf("Dashboard: http://%s\n", addr)
@@ -199,7 +222,7 @@ func handleState(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func handleAudit(w http.ResponseWriter, r *http.Request) {
+func handleCheck(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
 		return
@@ -213,7 +236,7 @@ func handleAudit(w http.ResponseWriter, r *http.Request) {
 	state.Status = "probing"
 	state.mu.Unlock()
 
-	go runAuditBackground()
+	go runCheckBackground()
 	w.WriteHeader(http.StatusAccepted)
 	fmt.Fprint(w, `{"ok":true}`)
 }
@@ -256,12 +279,15 @@ func handleProbe(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, `{"ok":true}`)
 }
 
-func handleReset(w http.ResponseWriter, r *http.Request) {
+func handleClear(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
 		return
 	}
-	go runResetBackground()
+	if !clearResults() {
+		http.Error(w, "busy", http.StatusConflict)
+		return
+	}
 	w.WriteHeader(http.StatusAccepted)
 	fmt.Fprint(w, `{"ok":true}`)
 }
@@ -269,7 +295,7 @@ func handleReset(w http.ResponseWriter, r *http.Request) {
 // Background tasks.
 
 func gatherWifiInfo() {
-	wifi, err := platform.GetWifiInfo("en0")
+	wifi, err := platform.GetWifiInfo(iface())
 	if err == nil && wifi != nil {
 		state.mu.Lock()
 		state.SSID = wifi.SSID
@@ -282,7 +308,7 @@ func gatherWifiInfo() {
 		AppendLog("WiFi: not connected")
 	}
 
-	gw, err := platform.GetGateway("en0")
+	gw, err := platform.GetGateway(iface())
 	if err == nil {
 		state.mu.Lock()
 		state.Gateway = gw
@@ -290,7 +316,7 @@ func gatherWifiInfo() {
 	}
 	AppendLog(fmt.Sprintf("Gateway: %s", gw))
 
-	mac, err := platform.GetCurrentMAC("en0")
+	mac, err := platform.GetCurrentMAC(iface())
 	if err == nil {
 		state.mu.Lock()
 		state.CurrentMAC = mac
@@ -321,7 +347,7 @@ func runProbeBackground() {
 
 	// Detect portal.
 	AppendLog("Detecting portal...")
-	portal := detect.DetectPortal("en0")
+	portal := detect.DetectPortal(iface())
 	if portal != nil {
 		state.mu.Lock()
 		state.Portal = &PortalState{
@@ -379,7 +405,7 @@ func runProbesIncremental() {
 	// IPv6
 	setProbeStatus("ipv6", "running", "")
 	AppendLog("Probing IPv6...")
-	ipv6 := probe.ProbeIPv6("en0")
+	ipv6 := probe.ProbeIPv6(iface())
 	s = "closed"
 	if ipv6.IsOpen {
 		s = "open"
@@ -490,7 +516,7 @@ func runDiagnoseBackground() {
 
 	// Detect portal.
 	AppendLog("Detecting portal...")
-	portal := detect.DetectPortal("en0")
+	portal := detect.DetectPortal(iface())
 	if portal != nil {
 		state.mu.Lock()
 		state.Portal = &PortalState{
@@ -534,7 +560,8 @@ func runDiagnoseBackground() {
 	AppendLog("Diagnosis complete.")
 }
 
-func runAuditBackground() {
+// runCheckBackground refreshes the network overview and portal status.
+func runCheckBackground() {
 	defer func() {
 		if r := recover(); r != nil {
 			state.mu.Lock()
@@ -545,10 +572,8 @@ func runAuditBackground() {
 	}()
 
 	gatherWifiInfo()
-
-	// Detect portal.
-	AppendLog("Detecting portal...")
-	portal := detect.DetectPortal("en0")
+	AppendLog("Checking for a captive portal...")
+	portal := detect.DetectPortal(iface())
 	if portal != nil {
 		state.mu.Lock()
 		state.Portal = &PortalState{
@@ -560,47 +585,25 @@ func runAuditBackground() {
 		}
 		state.mu.Unlock()
 		if portal.IsCaptive {
-			AppendLog(fmt.Sprintf("Portal: CAPTIVE (%s)", portal.Type))
+			AppendLog(fmt.Sprintf("Portal: CAPTIVE (%s). The dashboard is read-only; run `sudo nowifi` in a terminal to act.", portal.Type))
 		} else {
 			AppendLog("Portal: No captive portal detected")
 		}
 	}
 
-	// Run probes.
-	for _, p := range ProbeNames {
-		setProbeStatus(p.Key, "pending", "")
-	}
-	runProbesIncremental()
-
-	// Assess methods.
-	methods := assessMethods()
-	state.mu.Lock()
-	state.Methods = methods
-	state.mu.Unlock()
-
-	// The dashboard is read-only by design: it shows portal/probe state and
-	// directs the user to the CLI for privileged actions. Bypass techniques
-	// require root (MAC clone, DHCP rotate, system proxy set, TUN device
-	// creation) and interactive confirmation, which don't belong in a
-	// long-running HTTP dashboard.
-	if portal != nil && portal.IsCaptive {
-		state.mu.Lock()
-		state.Status = "captive"
-		state.mu.Unlock()
-		AppendLog("Portal is captive. Run `sudo nowifi` to execute the bypass pipeline.")
-	} else {
-		AppendLog("No captive portal detected. Network appears open.")
-	}
-
 	state.mu.Lock()
 	state.Status = "idle"
 	state.mu.Unlock()
-	AppendLog("Audit complete.")
+	AppendLog("Connection check complete.")
 }
 
-func runResetBackground() {
-	AppendLog("Resetting network...")
+// clearResults empties the dashboard. It does not change network settings.
+func clearResults() bool {
 	state.mu.Lock()
+	if state.Status != "idle" && state.Status != "error" {
+		state.mu.Unlock()
+		return false
+	}
 	state.Status = "idle"
 	state.Portal = nil
 	state.Probes = make(map[string]ProbeStatus)
@@ -610,7 +613,8 @@ func runResetBackground() {
 	state.OpenPorts = nil
 	state.Message = ""
 	state.mu.Unlock()
-	AppendLog("State cleared. Run a new probe or audit.")
+	AppendLog("Results cleared. Network settings were not changed.")
+	return true
 }
 
 // assessMethods returns a feasibility assessment derived from the shared

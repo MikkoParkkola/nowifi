@@ -149,10 +149,10 @@ func TestColorFunctions_ColorEnabled(t *testing.T) {
 	useColor = true
 
 	tests := []struct {
-		name   string
-		fn     func(string) string
-		ansi   string // expected ANSI prefix
-		input  string
+		name  string
+		fn    func(string) string
+		ansi  string // expected ANSI prefix
+		input string
 	}{
 		{"green", green, "\033[32m", "OK"},
 		{"red", red, "\033[31m", "FAIL"},

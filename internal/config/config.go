@@ -42,6 +42,14 @@ type Config struct {
 	GRPCServer      string `json:"grpc_server,omitempty"`
 	ConnectIPServer string `json:"connectip_server,omitempty"`
 
+	// TunnelToken is the credential sent to the user's built-in tunnel server.
+	TunnelToken string `json:"tunnel_token,omitempty"`
+	// TunnelCertPin is the SHA-256 fingerprint of that server's certificate.
+	TunnelCertPin string `json:"tunnel_cert_pin,omitempty"`
+	// AllowAffectsOthers enables techniques that affect other devices or
+	// the network operator's administration.
+	AllowAffectsOthers bool `json:"allow_affects_others,omitempty"`
+
 	// ReportFailures controls whether nowifi NOTICES queued unsolved-network
 	// forensic reports and PROMPTS to file a GitHub issue when internet is
 	// available. It defaults to true, which does NOT violate the opt-in
@@ -58,7 +66,7 @@ var (
 
 // Dir returns the nowifi configuration directory (~/.nowifi).
 func Dir() string {
-	home, err := os.UserHomeDir()
+	home, err := HomeDir()
 	if err != nil {
 		// Fallback if HOME is not set.
 		home = os.Getenv("HOME")
@@ -74,7 +82,6 @@ func Path() string {
 // Defaults returns the default configuration.
 func Defaults() *Config {
 	return &Config{
-		Interface:      "en0",
 		Stealth:        true,
 		ReportFailures: true,
 	}
@@ -150,14 +157,23 @@ func Save(c *Config) error {
 	}
 
 	// Write atomically: write to temp then rename.
-	tmp := Path() + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0600); err != nil {
+	f, err := os.CreateTemp(dir, ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, Path()); err != nil {
-		os.Remove(tmp)
 		return err
 	}
+	RestoreOwnership()
 
 	cacheMu.Lock()
 	cached = c
@@ -168,29 +184,32 @@ func Save(c *Config) error {
 
 func knownConfigKeys() map[string]struct{} {
 	return map[string]struct{}{
-		"interface":        {},
-		"tunnel_server":    {},
-		"dns_domain":       {},
-		"icmp_server":      {},
-		"cf_workers":       {},
-		"cf_workers_url":   {},
-		"quic_server":      {},
-		"ntp_server":       {},
-		"vpn_server":       {},
-		"doq_server":       {},
-		"http3_server":     {},
-		"stealth":          {},
-		"auto_login":       {},
-		"ws_server":        {},
-		"ech_server":       {},
-		"ech_config_list":  {},
-		"masque_server":    {},
-		"wt_server":        {},
-		"h2_proxy":         {},
-		"sse_server":       {},
-		"grpc_server":      {},
-		"connectip_server": {},
-		"report_failures":  {},
+		"interface":            {},
+		"tunnel_server":        {},
+		"dns_domain":           {},
+		"icmp_server":          {},
+		"cf_workers":           {},
+		"cf_workers_url":       {},
+		"quic_server":          {},
+		"ntp_server":           {},
+		"vpn_server":           {},
+		"doq_server":           {},
+		"http3_server":         {},
+		"stealth":              {},
+		"auto_login":           {},
+		"ws_server":            {},
+		"ech_server":           {},
+		"ech_config_list":      {},
+		"masque_server":        {},
+		"wt_server":            {},
+		"h2_proxy":             {},
+		"sse_server":           {},
+		"grpc_server":          {},
+		"connectip_server":     {},
+		"report_failures":      {},
+		"tunnel_token":         {},
+		"tunnel_cert_pin":      {},
+		"allow_affects_others": {},
 	}
 }
 

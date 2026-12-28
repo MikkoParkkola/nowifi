@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/MikkoParkkola/nowifi/internal/config"
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
 )
 
@@ -43,7 +44,7 @@ type Info struct {
 	IP        string            `json:"ip"`              // Public IP (empty for CF Workers / quick tunnels)
 	URL       string            `json:"url"`             // Chisel/proxy URL
 	CreatedAt string            `json:"created_at"`      // ISO 8601 timestamp
-	TTLHours  int               `json:"ttl_hours"`       // Auto-destroy after this (0 = never)
+	TTLHours  int               `json:"ttl_hours"`       // Expected lifetime in hours; the VPS is not deleted automatically
 	Status    string            `json:"status"`          // "active", "creating", "destroyed"
 	PID       int               `json:"pid,omitempty"`   // OS process ID (cloudflare_quick only)
 	Extra     map[string]string `json:"extra,omitempty"` // Provider-specific metadata
@@ -73,7 +74,7 @@ func techniqueIDs(infos []techniques.BypassTechniqueInfo) []string {
 // ---------------------------------------------------------------------------
 
 func nowifiDir() string {
-	home, err := os.UserHomeDir()
+	home, err := config.HomeDir()
 	if err != nil {
 		home = "/tmp"
 	}
@@ -202,6 +203,7 @@ func persistConfigValue(key, value string) error {
 	if err := SaveConfig(cfg); err != nil {
 		return fmt.Errorf("save config %q: %w", key, err)
 	}
+	config.InvalidateCache()
 	return nil
 }
 
@@ -211,6 +213,9 @@ func RedactURLSecrets(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return raw
+	}
+	if u.User != nil {
+		u.User = url.UserPassword(u.User.Username(), "REDACTED")
 	}
 	q := u.Query()
 	if q.Has("nowifi_token") {
@@ -293,8 +298,9 @@ export default {
 };
 `
 
-// CloudInitScript is the cloud-init user data script that installs chisel,
-// iodine, and hans on a freshly provisioned VPS.
+// CloudInitScript is the cloud-init user data template that installs chisel,
+// iodine, and hans on a freshly provisioned VPS. newVPSSecurity fills in
+// the per-server credential and keys.
 const CloudInitScript = `#!/bin/bash
 set -e
 
@@ -307,11 +313,50 @@ gunzip -c /tmp/chisel.gz > /usr/local/bin/chisel
 rm -f /tmp/chisel.gz
 chmod +x /usr/local/bin/chisel
 
-# Start chisel on multiple ports
-chisel server --reverse --port 443 &
-chisel server --reverse --port 8080 &
-chisel server --reverse --port 80 &
+# Per-server credential, host key, and TLS certificate.
+umask 077
+mkdir -p /etc/nowifi
+cat > /etc/nowifi/users.json <<'NOWIFI_EOF'
+{"__AUTH__": [""]}
+NOWIFI_EOF
+cat > /etc/nowifi/host.key <<'NOWIFI_EOF'
+__HOSTKEY__
+NOWIFI_EOF
+cat > /etc/nowifi/tls.crt <<'NOWIFI_EOF'
+__TLSCERT__
+NOWIFI_EOF
+cat > /etc/nowifi/tls.key <<'NOWIFI_EOF'
+__TLSKEY__
+NOWIFI_EOF
+umask 022
 
+# Run chisel as its own user and block forwarding to private or local addresses.
+id nowifi >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin nowifi
+chown -R nowifi /etc/nowifi
+iptables -N NOWIFI_OUT 2>/dev/null || iptables -F NOWIFI_OUT
+iptables -A NOWIFI_OUT -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+iptables -A NOWIFI_OUT -d 127.0.0.53 -p udp --dport 53 -j RETURN
+iptables -A NOWIFI_OUT -d 127.0.0.53 -p tcp --dport 53 -j RETURN
+for net in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4; do
+  iptables -A NOWIFI_OUT -d "$net" -j REJECT
+done
+iptables -A NOWIFI_OUT -m addrtype --dst-type LOCAL -j REJECT
+iptables -I OUTPUT -m owner --uid-owner nowifi -j NOWIFI_OUT
+ip6tables -N NOWIFI_OUT6 2>/dev/null || ip6tables -F NOWIFI_OUT6
+ip6tables -A NOWIFI_OUT6 -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+for net in ::1/128 ::/128 fc00::/7 fe80::/10 ff00::/8 64:ff9b::/96 2002::/16; do
+  ip6tables -A NOWIFI_OUT6 -d "$net" -j REJECT
+done
+ip6tables -A NOWIFI_OUT6 -m addrtype --dst-type LOCAL -j REJECT
+ip6tables -I OUTPUT -m owner --uid-owner nowifi -j NOWIFI_OUT6
+
+# Start authenticated chisel on multiple ports.
+for port in 443 8080 80; do
+  setpriv --reuid=nowifi --regid=nowifi --init-groups --inh-caps=+net_bind_service --ambient-caps=+net_bind_service /usr/local/bin/chisel server --reverse \
+    --authfile /etc/nowifi/users.json --keyfile /etc/nowifi/host.key \
+    --tls-cert /etc/nowifi/tls.crt --tls-key /etc/nowifi/tls.key --port "$port" &
+done
+__EXPIRY__
 # Install iodine (DNS tunnel)
 apt-get update && apt-get install -y iodine
 
@@ -432,6 +477,9 @@ func SetupCloudflareWorker() (*Info, error) {
 	if err := persistConfigValue("cf_workers_url", workerURL); err != nil {
 		return info, err
 	}
+	if err := persistConfigValue("cf_workers", workerURL); err != nil {
+		return info, err
+	}
 
 	return info, nil
 }
@@ -481,12 +529,16 @@ func CreateVPS(provider, apiToken string, ttlHours int) (*Info, error) {
 
 // createDigitalOcean creates a DigitalOcean droplet ($0.007/hr, smallest instance).
 func createDigitalOcean(token string, ttlHours int) (*Info, error) {
+	sec, err := newVPSSecurity(ttlHours)
+	if err != nil {
+		return nil, fmt.Errorf("prepare VPS credentials: %w", err)
+	}
 	body := map[string]interface{}{
 		"name":      "nowifi-tunnel",
 		"region":    "nyc1",
 		"size":      "s-1vcpu-512mb-10gb",
 		"image":     "ubuntu-24-04-x64",
-		"user_data": CloudInitScript,
+		"user_data": sec.script,
 		"tags":      []string{"nowifi"},
 	}
 
@@ -534,7 +586,7 @@ func createDigitalOcean(token string, ttlHours int) (*Info, error) {
 		Provider:  "digitalocean",
 		ServerID:  dropletID,
 		IP:        ip,
-		URL:       fmt.Sprintf("https://%s:443", ip),
+		URL:       sec.clientURL(ip),
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		TTLHours:  ttlHours,
 		Status:    "active",
@@ -599,12 +651,16 @@ func waitForDropletIP(token, dropletID string, timeout time.Duration) (string, e
 
 // createHetzner creates a Hetzner Cloud server ($0.005/hr, smallest instance).
 func createHetzner(token string, ttlHours int) (*Info, error) {
+	sec, err := newVPSSecurity(ttlHours)
+	if err != nil {
+		return nil, fmt.Errorf("prepare VPS credentials: %w", err)
+	}
 	body := map[string]interface{}{
 		"name":        "nowifi-tunnel",
 		"server_type": "cx22",
 		"image":       "ubuntu-24.04",
 		"location":    "fsn1",
-		"user_data":   CloudInitScript,
+		"user_data":   sec.script,
 		"labels":      map[string]string{"project": "nowifi"},
 	}
 
@@ -661,7 +717,7 @@ func createHetzner(token string, ttlHours int) (*Info, error) {
 		Provider:  "hetzner",
 		ServerID:  serverID,
 		IP:        ip,
-		URL:       fmt.Sprintf("https://%s:443", ip),
+		URL:       sec.clientURL(ip),
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		TTLHours:  ttlHours,
 		Status:    "active",

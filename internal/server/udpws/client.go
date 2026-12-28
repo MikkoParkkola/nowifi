@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"sync/atomic"
 	"time"
 
@@ -36,6 +37,9 @@ type Client struct {
 
 	// OriginURL is the WebSocket origin header.  Defaults to RemoteURL.
 	OriginURL string
+
+	// Token is the bridge credential.
+	Token string
 
 	// MTU caps outbound datagram size.  Zero uses DefaultMTU.
 	MTU int
@@ -104,7 +108,7 @@ func (c *Client) runLoop(udpConn *net.UDPConn) {
 		default:
 		}
 
-		ws, err := websocket.Dial(c.RemoteURL, "", c.origin())
+		ws, err := c.dial()
 		if err != nil {
 			c.logf("udpws client: connect %s: %v (retry in %v)", c.RemoteURL, err, backoff)
 			select {
@@ -196,4 +200,15 @@ func min(a, b time.Duration) time.Duration {
 		return a
 	}
 	return b
+}
+
+func (c *Client) dial() (*websocket.Conn, error) {
+	cfg, err := websocket.NewConfig(c.RemoteURL, c.origin())
+	if err != nil {
+		return nil, err
+	}
+	if c.Token != "" {
+		cfg.Header = http.Header{"Authorization": []string{"Bearer " + c.Token}}
+	}
+	return websocket.DialConfig(cfg)
 }

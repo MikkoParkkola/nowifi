@@ -174,8 +174,8 @@ func TestRestore_Idempotent(t *testing.T) {
 	// Second restore should be a no-op.
 	g.Restore()
 
-	if t2.isClosed() {
-		t.Error("second tunnel should NOT be closed (Restore is idempotent)")
+	if !t2.isClosed() {
+		t.Error("a tunnel registered after Restore should be closed immediately")
 	}
 }
 
@@ -441,8 +441,8 @@ func TestRegisterTunnel_AfterRestore(t *testing.T) {
 
 	g.Restore()
 
-	// Registering after restore should still work (no panic),
-	// but the tunnel won't be closed by a subsequent Restore.
+	// Registering after restore closes the tunnel right away so a late
+	// result cannot outlive the session.
 	tunnel := &mockCloser{}
 	g.RegisterTunnel(tunnel)
 
@@ -450,8 +450,8 @@ func TestRegisterTunnel_AfterRestore(t *testing.T) {
 	count := len(g.tunnels)
 	g.mu.Unlock()
 
-	if count != 1 {
-		t.Errorf("tunnel count = %d, want 1", count)
+	if count != 0 || !tunnel.isClosed() {
+		t.Errorf("late tunnel count = %d closed = %v, want 0 and closed", count, tunnel.isClosed())
 	}
 }
 

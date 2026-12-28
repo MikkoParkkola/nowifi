@@ -30,7 +30,7 @@ func runScan(cmd *cobra.Command, args []string) {
 
 	networks, err := discover.ScanNetworks(iface)
 	if err != nil {
-		fmt.Printf("  %s Scan failed: %v\n\n", red("ERROR"), err)
+		failure(fmt.Sprintf("scan failed: %v", err), "Make sure Wi-Fi is on and check --interface.")
 		return
 	}
 

@@ -19,10 +19,13 @@ package udpws
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,6 +51,9 @@ type Server struct {
 
 	// UDPTarget is the UDP address to forward traffic to (e.g. "127.0.0.1:51820").
 	UDPTarget string
+
+	// Token is the credential clients must present. Required.
+	Token string
 
 	// MTU caps inbound datagram size.  Zero uses DefaultMTU.
 	MTU int
@@ -79,6 +85,9 @@ func (s *Server) logf(format string, args ...any) {
 // occurs.  It returns the actual listen address (useful when HTTPAddr is ":0")
 // and a stop function.
 func (s *Server) Serve() (listenAddr string, stop func(), err error) {
+	if len(s.Token) < MinTokenLength {
+		return "", nil, fmt.Errorf("udpws server requires a credential of at least %d characters", MinTokenLength)
+	}
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", s.HTTPAddr)
 	if err != nil {
 		return "", nil, fmt.Errorf("udpws server listen %s: %w", s.HTTPAddr, err)
@@ -93,7 +102,15 @@ func (s *Server) Serve() (listenAddr string, stop func(), err error) {
 // paths).  Returns the stop function and the underlying http.Server.
 func (s *Server) serveOn(ln net.Listener) (stop func(), hs *http.Server) {
 	mux := http.NewServeMux()
-	mux.Handle("/udp", websocket.Handler(s.handleWS))
+	ws := websocket.Handler(s.handleWS)
+	mux.HandleFunc("/udp", func(w http.ResponseWriter, r *http.Request) {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || !s.authorized(token) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		ws.ServeHTTP(w, r)
+	})
 
 	hs = &http.Server{
 		Handler:           mux,
@@ -166,5 +183,17 @@ func (s *Server) handleWS(ws *websocket.Conn) {
 		_ = buf // keep buf alive for potential future use
 	}
 
+	_ = udpConn.Close()
 	<-done
+}
+
+// MinTokenLength is the shortest accepted bridge credential.
+const MinTokenLength = 16
+
+func (s *Server) authorized(token string) bool {
+	if len(s.Token) < MinTokenLength {
+		return false
+	}
+	a, b := sha256.Sum256([]byte(s.Token)), sha256.Sum256([]byte(token))
+	return subtle.ConstantTimeCompare(a[:], b[:]) == 1
 }

@@ -56,6 +56,10 @@ type StealthState struct {
 	OriginalIPv6HopLimit int
 	PFRulesAdded         bool // On Linux, reused for iptables rules.
 	PFWasEnabled         bool
+	// Interface is the interface the firewall rules were attached to.
+	Interface string
+	// Rules lists the firewall rules that were actually added (Linux).
+	Rules []string
 }
 
 var (

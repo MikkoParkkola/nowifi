@@ -42,6 +42,7 @@ type Entry struct {
 	Gateway    string `json:"gateway,omitempty"`
 	HolesCount int    `json:"holes_count"`
 	Submitted  bool   `json:"submitted"`
+	Declined   bool   `json:"declined,omitempty"`
 	IssueURL   string `json:"issue_url,omitempty"`
 
 	dir string // absolute queue dir (not serialized)
@@ -163,39 +164,84 @@ func MarkSubmitted(id, issueURL string) error {
 	return writeJSONAtomic(filepath.Join(dir, "meta.json"), &m, 0o600)
 }
 
+// MarkDeclined remembers that the user chose not to file a report.
+func MarkDeclined(id string) error {
+	dir := filepath.Join(queueDir(), id)
+	var m Entry
+	if err := readJSON(filepath.Join(dir, "meta.json"), &m); err != nil {
+		return err
+	}
+	m.Declined = true
+	return writeJSONAtomic(filepath.Join(dir, "meta.json"), &m, 0o600)
+}
+
 // MaybeOfferPending is the automatic entry point. It is a no-op (no output)
 // when reporting is disabled, when there is no internet, or when nothing is
 // pending — so it is safe to call at the start of every nowifi run. Otherwise
 // it shows a sanitized preview of each pending report and asks for consent
-// before filing. When `in` is not interactive it prints a one-line notice and
-// does not block. Errors are never fatal to the caller.
+// before filing. Reports the user declined are not offered again. When `in`
+// is not interactive it prints a one-line notice and does not block.
 func MaybeOfferPending(in io.Reader, out io.Writer) error {
 	cfg, _ := config.Load()
 	if cfg != nil && !cfg.ReportFailures {
 		return nil
 	}
+	pending, err := pendingEntries(false)
+	if err != nil || len(pending) == 0 {
+		return err
+	}
 	if !hasInternet() {
 		return nil
 	}
-	es, err := List()
-	if err != nil {
-		return err
-	}
-	var pending []Entry
-	for _, e := range es {
-		if !e.Submitted {
-			pending = append(pending, e)
-		}
-	}
-	if len(pending) == 0 {
-		return nil
-	}
-
 	if !isInteractive(in) {
 		fmt.Fprintf(out, "\n%d unsolved-network forensic report(s) pending — run `nowifi report` to review and submit.\n", len(pending))
 		return nil
 	}
+	offer(in, out, pending)
+	return nil
+}
 
+// Review is the explicit `nowifi report` flow. It explains why nothing can
+// be filed instead of staying silent.
+func Review(in io.Reader, out io.Writer) error {
+	pending, err := pendingEntries(true)
+	if err != nil {
+		return err
+	}
+	if len(pending) == 0 {
+		fmt.Fprintln(out, "No pending unsolved-network reports.")
+		return nil
+	}
+	if cfg, _ := config.Load(); cfg != nil && !cfg.ReportFailures {
+		fmt.Fprintln(out, "Automatic failure reporting is off. Enable it with `nowifi config set report_failures true`.")
+	}
+	if !hasInternet() {
+		fmt.Fprintf(out, "%d report(s) are queued, but you are offline. Review them with `nowifi report --dry-run` and submit once you are online.\n", len(pending))
+		return nil
+	}
+	if !isInteractive(in) {
+		fmt.Fprintf(out, "%d report(s) pending. Preview with `nowifi report --dry-run` or submit with `nowifi report --yes`.\n", len(pending))
+		return nil
+	}
+	offer(in, out, pending)
+	return nil
+}
+
+func pendingEntries(includeDeclined bool) ([]Entry, error) {
+	es, err := List()
+	if err != nil {
+		return nil, err
+	}
+	var pending []Entry
+	for _, e := range es {
+		if !e.Submitted && (includeDeclined || !e.Declined) {
+			pending = append(pending, e)
+		}
+	}
+	return pending, nil
+}
+
+func offer(in io.Reader, out io.Writer, pending []Entry) {
 	reader := bufio.NewReader(in)
 	for _, e := range pending {
 		pkg, _, err := Load(e.ID)
@@ -203,24 +249,29 @@ func MaybeOfferPending(in io.Reader, out io.Writer) error {
 			continue
 		}
 		san := Sanitize(pkg)
-		fmt.Fprintf(out, "\nUnsolved network captured %s — provider=%s ssid=%s, %d open channels.\n",
-			e.TS, dashIfEmpty(e.Provider), dashIfEmpty(e.SSID), e.HolesCount)
-		fmt.Fprintf(out, "Filing a GitHub issue (your MAC + nearby device MACs are redacted to vendor IDs) helps build a bypass for this environment.\n")
+		title, body := IssueTitle(san, ""), IssueBody(san, "")
+		fmt.Fprintf(out, "\nA failed run was captured %s (provider=%s, %d open channels).\n",
+			e.TS, dashIfEmpty(e.Provider), e.HolesCount)
+		fmt.Fprintf(out, "This is exactly what would be posted publicly:\n\nTitle: %s\n\n%s\n", title, body)
 		fmt.Fprintf(out, "Submit this report to github.com/%s? [y/N] ", repoSlug)
-		line, _ := reader.ReadString('\n')
+		line, rerr := reader.ReadString('\n')
+		if rerr != nil && line == "" {
+			fmt.Fprintln(out, "\nNo answer; kept locally.")
+			return
+		}
 		if !isYes(line) {
-			fmt.Fprintln(out, "Skipped (kept locally).")
+			_ = MarkDeclined(e.ID)
+			fmt.Fprintln(out, "Skipped (kept locally). You will not be asked again; use `nowifi report` to reconsider.")
 			continue
 		}
-		url, err := submitFunc(IssueTitle(san, e.SSID), IssueBody(san, e.SSID))
+		url, err := submitFunc(title, body)
 		if err != nil {
-			fmt.Fprintf(out, "Could not file automatically (%v).\nCreate it manually at https://github.com/%s/issues/new — body printed below:\n\n%s\n", err, repoSlug, IssueBody(san, e.SSID))
+			fmt.Fprintf(out, "Could not file automatically (%v).\nCreate it manually at https://github.com/%s/issues/new using the text above.\n", err, repoSlug)
 			continue
 		}
 		_ = MarkSubmitted(e.ID, url)
 		fmt.Fprintf(out, "Filed: %s\n", url)
 	}
-	return nil
 }
 
 const repoSlug = "MikkoParkkola/nowifi"
@@ -230,13 +281,13 @@ const repoSlug = "MikkoParkkola/nowifi"
 // the rendered sanitized body alongside any error so callers can fall back to
 // printing it for manual filing when gh is unavailable.
 func SubmitEntry(id string) (issueURL, body string, err error) {
-	pkg, e, lerr := Load(id)
+	pkg, _, lerr := Load(id)
 	if lerr != nil {
 		return "", "", lerr
 	}
 	san := Sanitize(pkg)
-	body = IssueBody(san, e.SSID)
-	url, serr := submitFunc(IssueTitle(san, e.SSID), body)
+	body = IssueBody(san, "")
+	url, serr := submitFunc(IssueTitle(san, ""), body)
 	if serr != nil {
 		return "", body, serr
 	}
@@ -278,24 +329,19 @@ func Sanitize(p *forensics.Package) *forensics.Package {
 // --- issue rendering ---
 
 // IssueTitle builds a concise, deduplicable issue title.
-func IssueTitle(p *forensics.Package, ssid string) string {
+// The network name is never included.
+func IssueTitle(p *forensics.Package, _ string) string {
 	prov := dashIfEmpty(p.Provider)
-	if ssid != "" {
-		prov = fmt.Sprintf("%s (%s)", prov, ssid)
-	}
 	return fmt.Sprintf("Unsolved captive portal: %s — %d open channels", prov, len(p.Holes))
 }
 
 // IssueBody renders the sanitized package as a GitHub issue with all the
 // detail needed to build a bypass. Callers MUST pass a Sanitize()d package.
-func IssueBody(p *forensics.Package, ssid string) string {
+func IssueBody(p *forensics.Package, _ string) string {
 	var b strings.Builder
 	b.WriteString("Automated report from `nowifi` — bypass exhausted; this environment is unsolved.\n\n")
 	b.WriteString("## Environment\n")
 	fmt.Fprintf(&b, "- Provider: `%s`\n", dashIfEmpty(p.Provider))
-	if ssid != "" {
-		fmt.Fprintf(&b, "- SSID: `%s`\n", ssid)
-	}
 	fmt.Fprintf(&b, "- Gateway: `%s`\n", dashIfEmpty(p.GW))
 	fmt.Fprintf(&b, "- Interface: `%s`\n", dashIfEmpty(p.Iface))
 	fmt.Fprintf(&b, "- Captured: `%s`\n\n", p.TS)
@@ -405,7 +451,7 @@ func readJSON(path string, v any) error {
 	return json.Unmarshal(b, v)
 }
 
-func isInteractive(in io.Reader) bool {
+var isInteractive = func(in io.Reader) bool {
 	f, ok := in.(*os.File)
 	if !ok {
 		return false

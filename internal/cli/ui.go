@@ -24,9 +24,10 @@ http://127.0.0.1:8321 (default port). The dashboard shows:
   - Captive portal detection
   - Protocol probe results (live updates)
   - Bypass method feasibility table
-  - Action buttons (Audit, Diagnose, Probe, Reset)
-  - Active tunnel status
+  - Action buttons (Check Connection, Diagnose, Probe Only, Clear Results)
   - Live log stream
+
+The dashboard is read-only and does not change network settings.
 
 The dashboard binds to 127.0.0.1 only (not exposed to the network).`,
 	Run: runUI,
@@ -38,7 +39,8 @@ func init() {
 
 func runUI(cmd *cobra.Command, args []string) {
 	fmt.Printf("\nnowifi v%s -- Web Dashboard\n\n", version)
+	ui.SetInterface(flagInterface)
 	if err := ui.Serve(uiPort); err != nil {
-		fmt.Printf("Error: %v\n", err)
+		failure(fmt.Sprintf("could not start the dashboard: %v", err), "Try another port with `nowifi ui --port 8322`.")
 	}
 }
