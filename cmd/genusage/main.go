@@ -4,10 +4,10 @@
 // genusage writes the technique capability list that the shared heartbeat
 // receiver validates usage reports against, as a JSON array of technique IDs
 // (39 portal techniques + 8 WPA cracking methods). The receiver keeps its own
-// copy at trvl's internal/telemetry/nowifi-techniques.json; regenerate and
-// re-commit there whenever a technique is added:
+// copy at capabilities/nowifi-techniques.json in MikkoParkkola/telemetry;
+// regenerate and re-commit there whenever a technique is added:
 //
-//	go run ./cmd/genusage > <trvl>/internal/telemetry/nowifi-techniques.json
+//	go run ./cmd/genusage > <telemetry>/capabilities/nowifi-techniques.json
 package main
 
 import (
