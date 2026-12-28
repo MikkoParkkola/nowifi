@@ -120,7 +120,7 @@ if [ -n "$MACAPP" ]; then
     RELEASE_HELPER=$TMPDIR_INSTALL/extracted/nowifi-helper-$PLATFORM
     [ -f "$RELEASE_HELPER" ] || { echo "macOS release did not contain its fixed helper" >&2; exit 1; }
     mkdir -p "$MACAPP/Contents/MacOS"
-    install -m 0755 "$RELEASE_BINARY" "$MACAPP/Contents/MacOS/nowifi"
+    install -m 0755 "$RELEASE_BINARY" "$MACAPP/Contents/MacOS/nowifi-core"
     install -m 0755 "$RELEASE_HELPER" "$MACAPP/Contents/MacOS/nowifi-helper"
     cat > "$MACAPP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -140,7 +140,7 @@ if [ -n "$MACAPP" ]; then
 EOF
     cat > "$MACAPP/Contents/MacOS/Nowifi" <<'EOF'
 #!/bin/sh
-exec "$(dirname "$0")/nowifi" menubar
+exec "$(dirname "$0")/nowifi-core" menubar
 EOF
     chmod 0755 "$MACAPP/Contents/MacOS/Nowifi"
 fi

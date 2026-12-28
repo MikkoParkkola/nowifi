@@ -213,6 +213,30 @@ func SetInterface(name string) {
 	ifaceMu.Unlock()
 }
 
+func dashboardRequestGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil || (host != "127.0.0.1" && host != "localhost" && host != "::1") {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+				http.Error(w, "forbidden request origin", http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // Serve starts the dashboard on the detected default interface.
 func Serve(port int) error {
 	return ServeOnInterface(port, platform.DefaultWiFiInterface())
@@ -246,7 +270,7 @@ func ServeListener(ln net.Listener) error {
 	gatherWifiInfo()
 	fmt.Printf("Dashboard: http://%s\n", ln.Addr())
 	srv := &http.Server{
-		Handler:           server.routes(),
+		Handler:           dashboardRequestGuard(server.routes()),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

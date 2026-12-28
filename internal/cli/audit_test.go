@@ -15,6 +15,18 @@ import (
 	"github.com/MikkoParkkola/nowifi/internal/report"
 )
 
+func TestDisruptionFlagsShareOneConsent(t *testing.T) {
+	oldOthers, oldDisruption := flagAllowOthers, flagAllowDisruption
+	t.Cleanup(func() { flagAllowOthers, flagAllowDisruption = oldOthers, oldDisruption })
+	for _, test := range []struct{ others, disruption bool }{{true, false}, {false, true}} {
+		flagAllowOthers, flagAllowDisruption = test.others, test.disruption
+		cfg := buildBypassConfig(&detect.PortalInfo{}, false)
+		if !cfg.AllowAffectsOthers || !cfg.AllowDisruption {
+			t.Fatalf("consent was not unified: %+v", test)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // mapPortalInfo
 // ---------------------------------------------------------------------------

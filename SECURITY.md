@@ -47,6 +47,7 @@ Security researchers who report valid vulnerabilities will be credited in the re
 | Version | Supported |
 |---------|-----------|
 | 0.17.x  | Yes       |
+| 0.16.x  | Security fixes only |
 | 0.15.x  | Security fixes only |
 | < 0.15  | No        |
 

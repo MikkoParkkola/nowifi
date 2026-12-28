@@ -77,7 +77,7 @@ func buildBypassConfig(portalInfo *detect.PortalInfo, stealth bool) *bypass.Conf
 		PortalVendor:        portalInfo.Vendor,
 		AutoAcceptTerms:     flagAcceptTerms,
 		AutoRegister:        flagAutoRegister,
-		AllowDisruption:     flagAllowDisruption,
+		AllowDisruption:     flagAllowDisruption || flagAllowOthers,
 		Autopilot:           true,
 		ApprovalRequired:    true,
 		Approve:             techniqueApproval(flagApproveAll),
@@ -105,7 +105,7 @@ func buildBypassConfig(portalInfo *detect.PortalInfo, stealth bool) *bypass.Conf
 		ConnectIPServerURL:  flagConnectIPServer,
 		InflightProvider:    detectInflightProvider(portalInfo),
 		Stealth:             stealth,
-		AllowAffectsOthers:  flagAllowOthers,
+		AllowAffectsOthers:  flagAllowOthers || flagAllowDisruption,
 	}
 }
 

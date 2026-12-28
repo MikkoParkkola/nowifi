@@ -20,7 +20,7 @@ sudo nowifi
 ```
 
 <p align="center">
-  <img src="screenshot.png" alt="nowifi dashboard" width="800">
+  <img src="docs/images/nowifi-dashboard.webp" alt="nowifi consumer dashboard with network selection, readiness checks, and informed bypass approval" width="800">
 </p>
 
 `nowifi` is an offline-prepared **captive portal bypass and Wi-Fi password recovery tool for macOS and Linux**. Use the native macOS GUI or CLI for hotel, airport, cafe, and inflight Wi-Fi. It probes once, selects feasible methods from 39 portal techniques, and explains each active attempt before asking your approval. A successful proxy is configured automatically. `Ctrl+C` restores local network changes.

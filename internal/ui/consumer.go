@@ -597,7 +597,8 @@ func dashboardBypassConfig(portalInfo *detect.PortalInfo, cfg *config.Config) *b
 	return &bypass.Config{
 		Interface: dashboardInterface, PortalURL: portalInfo.PortalURL, PortalVendor: portalInfo.Vendor,
 		NetworkKey:      history.NetworkKey(state.SSID, state.BSSID, state.Gateway),
-		AutoAcceptTerms: cfg.AutoAcceptTerms, AutoRegister: cfg.AutoRegister, AllowDisruption: cfg.AllowDisruption,
+		AutoAcceptTerms: cfg.AutoAcceptTerms, AutoRegister: cfg.AutoRegister,
+		AllowDisruption: cfg.AllowDisruption || cfg.AllowAffectsOthers, AllowAffectsOthers: cfg.AllowAffectsOthers || cfg.AllowDisruption,
 		Autopilot: true, ApprovalRequired: true, Approve: requestApproval,
 		SSHServer: cfg.SSHServer, UpstreamProxy: cfg.UpstreamProxy,
 		TunnelServer: cfg.TunnelServer, DNSDomain: cfg.DNSDomain, ICMPServer: cfg.ICMPServer,

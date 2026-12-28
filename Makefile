@@ -17,10 +17,10 @@ build:
 macos-app: build
 	rm -rf dist/Nowifi.app
 	mkdir -p dist/Nowifi.app/Contents/MacOS dist/Nowifi.app/Contents/Resources
-	cp bin/nowifi dist/Nowifi.app/Contents/MacOS/nowifi
+	cp bin/nowifi dist/Nowifi.app/Contents/MacOS/nowifi-core
 	cp bin/nowifi-helper dist/Nowifi.app/Contents/MacOS/nowifi-helper
 	cp packaging/macos/Info.plist dist/Nowifi.app/Contents/Info.plist
-	printf '%s\n' '#!/bin/sh' 'exec "$$(dirname "$$0")/nowifi" menubar' > dist/Nowifi.app/Contents/MacOS/Nowifi
+	printf '%s\n' '#!/bin/sh' 'exec "$$(dirname "$$0")/nowifi-core" menubar' > dist/Nowifi.app/Contents/MacOS/Nowifi
 	chmod +x dist/Nowifi.app/Contents/MacOS/Nowifi
 	@echo "Built dist/Nowifi.app (unsigned development bundle)"
 
