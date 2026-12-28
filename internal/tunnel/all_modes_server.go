@@ -43,6 +43,10 @@ type AllModesServer struct {
 
 // ListenAllModes creates a unified server with all TCP-based tunnel modes.
 func ListenAllModes(cfg HTTP3ServerConfig) (*AllModesServer, error) {
+	policy, err := newServerPolicy(cfg)
+	if err != nil {
+		return nil, err
+	}
 	tlsConfig, err := loadOrGenerateTLSConfig(cfg.CertFile, cfg.KeyFile, cfg.Hostname)
 	if err != nil {
 		return nil, err
@@ -59,7 +63,7 @@ func ListenAllModes(cfg HTTP3ServerConfig) (*AllModesServer, error) {
 		return nil, fmt.Errorf("listen %s: %w", addr, err)
 	}
 
-	grpcH := &grpcHandler{}
+	grpcH := &grpcHandler{policy: policy}
 	sseH := newSSERelayHandler()
 
 	mux := http.NewServeMux()
@@ -75,7 +79,7 @@ func ListenAllModes(cfg HTTP3ServerConfig) (*AllModesServer, error) {
 	// Status page for everything else.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodConnect {
-			handleH2Connect(w, r)
+			handleH2Connect(w, r, policy)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain")
@@ -90,7 +94,7 @@ func ListenAllModes(cfg HTTP3ServerConfig) (*AllModesServer, error) {
 	}
 
 	srv.server = &http.Server{
-		Handler:           mux,
+		Handler:           policy.requireAuth(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -114,7 +118,7 @@ func (s *AllModesServer) Close() error {
 }
 
 // grpcHandler handles gRPC tunnel requests.
-type grpcHandler struct{}
+type grpcHandler struct{ policy serverPolicy }
 
 func (h *grpcHandler) handleBidi(w http.ResponseWriter, r *http.Request) {
 	// Read first gRPC frame to get target.
@@ -125,9 +129,7 @@ func (h *grpcHandler) handleBidi(w http.ResponseWriter, r *http.Request) {
 	}
 	target := string(payload)
 
-	dialer := net.Dialer{Timeout: 10 * time.Second}
-	// #nosec G704 -- gRPC tunnel mode intentionally dials the requested target.
-	upstream, err := dialer.DialContext(r.Context(), "tcp", target)
+	upstream, err := h.policy.dial(r.Context(), target)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/grpc")
 		w.WriteHeader(http.StatusBadGateway)
@@ -260,16 +262,14 @@ func (h *sseRelayHandler) handleSend(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleH2Connect handles HTTP/2 CONNECT for direct TCP proxying.
-func handleH2Connect(w http.ResponseWriter, r *http.Request) {
+func handleH2Connect(w http.ResponseWriter, r *http.Request, policy serverPolicy) {
 	target := r.Host
 	if target == "" {
 		http.Error(w, "no target", http.StatusBadRequest)
 		return
 	}
 
-	dialer := net.Dialer{Timeout: 10 * time.Second}
-	// #nosec G704 -- HTTP/2 CONNECT mode intentionally dials the requested target.
-	upstream, err := dialer.DialContext(r.Context(), "tcp", target)
+	upstream, err := policy.dial(r.Context(), target)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return

@@ -1051,3 +1051,20 @@ func TestPortalInfo_WalledGardenType(t *testing.T) {
 		t.Errorf("Type = %q, want %q", info.Type, PortalWalledGarden)
 	}
 }
+
+func TestDetectPortalOffline(t *testing.T) {
+	origCanaries := append([]canary(nil), canaryURLs...)
+	origGW, origConn := gatewayFor, interfaceConnected
+	t.Cleanup(func() { canaryURLs, gatewayFor, interfaceConnected = origCanaries, origGW, origConn })
+	canaryURLs = []canary{{URL: "http://127.0.0.1:1/a", ExpectedStatus: 204}, {URL: "http://127.0.0.1:1/b", ExpectedStatus: 204}}
+	gatewayFor = func(string) (string, error) { return "10.0.0.1", nil }
+
+	interfaceConnected = func(string) bool { return false }
+	if info := DetectPortal("wlan0"); !info.NoResponse || !info.Offline || info.Gateway != "10.0.0.1" {
+		t.Errorf("disconnected interface: %+v", info)
+	}
+	interfaceConnected = func(string) bool { return true }
+	if info := DetectPortal("wlan0"); !info.NoResponse || info.Offline || info.Type != PortalFirewall {
+		t.Errorf("connected interface: %+v", info)
+	}
+}

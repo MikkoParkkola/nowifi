@@ -20,8 +20,10 @@ var _ = io.Discard // keep import
 
 func TestSSERelayProbe(t *testing.T) {
 	srv, err := ListenSSERelay(HTTP3ServerConfig{
-		Listen:   "127.0.0.1:0",
-		Hostname: "test.local",
+		AuthToken:           "test-token-0123456789",
+		AllowPrivateTargets: true,
+		Listen:              "127.0.0.1:0",
+		Hostname:            "test.local",
 	})
 	if err != nil {
 		t.Fatalf("ListenSSERelay: %v", err)
@@ -33,6 +35,7 @@ func TestSSERelayProbe(t *testing.T) {
 	if reqErr != nil {
 		t.Fatalf("probe request: %v", reqErr)
 	}
+	req.Header.Set("Authorization", "Bearer test-token-0123456789")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		// Expected: TLS error since we're using HTTP not HTTPS.
@@ -42,6 +45,7 @@ func TestSSERelayProbe(t *testing.T) {
 		if reqErr != nil {
 			t.Fatalf("fallback probe request: %v", reqErr)
 		}
+		req.Header.Set("Authorization", "Bearer test-token-0123456789")
 		resp, err = client.Do(req)
 		if err != nil {
 			t.Fatalf("probe: %v", err)
@@ -90,8 +94,10 @@ func TestSSERelayE2E(t *testing.T) {
 
 	// Start SSE relay.
 	srv, err := ListenSSERelay(HTTP3ServerConfig{
-		Listen:   "127.0.0.1:0",
-		Hostname: "test.local",
+		AuthToken:           "test-token-0123456789",
+		AllowPrivateTargets: true,
+		Listen:              "127.0.0.1:0",
+		Hostname:            "test.local",
 	})
 	if err != nil {
 		t.Fatalf("ListenSSERelay: %v", err)
@@ -109,6 +115,7 @@ func TestSSERelayE2E(t *testing.T) {
 		t.Fatalf("stream request build: %v", reqErr)
 	}
 	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Authorization", "Bearer test-token-0123456789")
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("stream: %v", err)
@@ -131,6 +138,7 @@ func TestSSERelayE2E(t *testing.T) {
 		t.Fatalf("send request build: %v", reqErr)
 	}
 	postReq.Header.Set("Content-Type", "text/plain")
+	postReq.Header.Set("Authorization", "Bearer test-token-0123456789")
 	postResp, err := client.Do(postReq)
 	if err != nil {
 		_ = resp.Body.Close()

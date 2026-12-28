@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/curve25519"
+
+	"github.com/MikkoParkkola/nowifi/internal/config"
 )
 
 // ----------------------------------------------------------------------------
@@ -216,7 +218,7 @@ func loadOrRegisterWARP(timeout time.Duration) (*WARPRegistration, error) {
 }
 
 func warpCachePath() string {
-	home, _ := os.UserHomeDir()
+	home, _ := config.HomeDir()
 	return filepath.Join(home, ".nowifi", "warp.json")
 }
 

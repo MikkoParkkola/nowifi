@@ -32,8 +32,10 @@ func TestHTTP3Server_EndToEnd(t *testing.T) {
 
 	// 2. Boot the tunnel server on a random UDP port.
 	srv, err := ListenHTTP3Tunnel(HTTP3ServerConfig{
-		Listen:   "127.0.0.1:0",
-		Hostname: "nowifi-test.local",
+		AuthToken:           "test-token-0123456789",
+		AllowPrivateTargets: true,
+		Listen:              "127.0.0.1:0",
+		Hostname:            "nowifi-test.local",
 	})
 	if err != nil {
 		t.Fatalf("ListenHTTP3Tunnel: %v", err)
@@ -48,6 +50,10 @@ func TestHTTP3Server_EndToEnd(t *testing.T) {
 	//    takes in hostile captive networks.
 	clientInsecureTLSForTest = true
 	defer func() { clientInsecureTLSForTest = false }()
+	if err := SetClientSecurity("test-token-0123456789", "", "https://"+srv.Addr()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = SetClientSecurity("", "") }()
 
 	handle, err := StartHTTP3Tunnel("https://"+srv.Addr(), 0, 8*time.Second)
 	if err != nil {
@@ -91,8 +97,10 @@ func TestHTTP3Server_EndToEnd(t *testing.T) {
 // TestHTTP3Server_CloseIsIdempotent exercises the Close path twice.
 func TestHTTP3Server_CloseIsIdempotent(t *testing.T) {
 	srv, err := ListenHTTP3Tunnel(HTTP3ServerConfig{
-		Listen:   "127.0.0.1:0",
-		Hostname: "nowifi-close.local",
+		AuthToken:           "test-token-0123456789",
+		AllowPrivateTargets: true,
+		Listen:              "127.0.0.1:0",
+		Hostname:            "nowifi-close.local",
 	})
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -159,4 +167,3 @@ func TestWriteSelfSignedCertFiles_RoundTrip(t *testing.T) {
 		t.Fatalf("reload keypair: %v", err)
 	}
 }
-

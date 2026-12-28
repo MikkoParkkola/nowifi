@@ -82,6 +82,7 @@ func init() {
 
 func runTelemetryEnable(cmd *cobra.Command, args []string) {
 	if err := telemetry.Enable(); err != nil {
+		fail()
 		fmt.Printf("  %s %v\n", red("ERROR"), err)
 		return
 	}
@@ -101,6 +102,7 @@ func runTelemetryEnable(cmd *cobra.Command, args []string) {
 
 func runTelemetryDisable(cmd *cobra.Command, args []string) {
 	if err := telemetry.Disable(); err != nil {
+		fail()
 		fmt.Printf("  %s %v\n", red("ERROR"), err)
 		return
 	}

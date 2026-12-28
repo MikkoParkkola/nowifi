@@ -5,10 +5,12 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/MikkoParkkola/nowifi/internal/crack"
+	"github.com/MikkoParkkola/nowifi/internal/server"
 	"github.com/spf13/cobra"
 )
 
@@ -17,6 +19,7 @@ var (
 	crackTimeout  int
 	crackWordlist string
 	crackScanOnly bool
+	crackYes      bool
 )
 
 var crackCmd = &cobra.Command{
@@ -37,20 +40,25 @@ The implementation runs these in an effectiveness-first order:
 
 Hashcat uses aircrack-ng as the CPU fallback when a GPU path is unavailable.
 
+Only test networks you own or are authorized to assess. A target SSID and
+an explicit confirmation are required. External tools are needed (see
+` + "`nowifi tools`" + `), and nowifi does not enable monitor mode itself.
+
 On macOS, monitor mode requires an external USB WiFi adapter
 (e.g., Alfa AWUS036ACH). The built-in card does not support it.
 
 Examples:
-  sudo nowifi crack                           # Scan + crack strongest WPA network
-  sudo nowifi crack -t "MyWiFi"               # Target a specific SSID
+  sudo nowifi crack --target "MyWiFi"         # Test a specific network
   sudo nowifi crack --scan-only               # Just scan, don't attack
-  sudo nowifi crack -w ~/wordlists/rockyou.txt  # Use specific wordlist`,
+  sudo nowifi crack --target "MyWiFi" -w ~/wordlists/rockyou.txt`,
 	Run: runCrack,
 }
 
 func init() {
-	crackCmd.Flags().StringVarP(&crackTarget, "target", "t", "",
-		"Target SSID (empty = scan and pick strongest)")
+	crackCmd.Flags().StringVar(&crackTarget, "target", "",
+		"Target SSID (required unless --scan-only)")
+	crackCmd.Flags().BoolVarP(&crackYes, "yes", "y", false,
+		"Confirm in advance that you are authorized to test the target")
 	crackCmd.Flags().IntVar(&crackTimeout, "timeout", 300,
 		"Max time for capture phase (seconds)")
 	crackCmd.Flags().StringVarP(&crackWordlist, "wordlist", "w", "",
@@ -60,6 +68,10 @@ func init() {
 }
 
 func runCrack(cmd *cobra.Command, args []string) {
+	if !crackScanOnly && strings.TrimSpace(crackTarget) == "" {
+		failure("crack needs a named target.", `Run sudo nowifi crack --target "YourNetwork", or --scan-only to list networks.`)
+		return
+	}
 	printBanner("WPA Cracking")
 
 	iface := flagInterface
@@ -68,7 +80,7 @@ func runCrack(cmd *cobra.Command, args []string) {
 	fmt.Printf("1. Scanning  (interface: %s)\n", iface)
 	targets, err := crack.ScanTargets(iface, 10)
 	if err != nil {
-		fmt.Printf("   %s Scan failed: %v\n\n", red("ERROR"), err)
+		failure(fmt.Sprintf("scan failed: %v", err), "Check the interface with --interface and run `nowifi tools`.")
 		return
 	}
 
@@ -102,13 +114,27 @@ func runCrack(cmd *cobra.Command, args []string) {
 		return
 	}
 
+	found := false
+	for _, t := range targets {
+		if strings.EqualFold(t.SSID, crackTarget) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		failure(fmt.Sprintf("target %q was not found.", crackTarget), "Use one of the SSIDs listed above.")
+		return
+	}
+	fmt.Println()
+	if !crackYes && !confirm(os.Stdout, fmt.Sprintf("   Do you own or have permission to test %q?", crackTarget)) {
+		fmt.Println("   Cancelled. Nothing was attempted.")
+		return
+	}
+	server.LogAuthorization("crack", crackTarget)
+
 	// --- Crack phase ---
 	fmt.Println("\n2. Cracking")
-	if crackTarget != "" {
-		fmt.Printf("   Target: %s\n", crackTarget)
-	} else {
-		fmt.Println("   Target: (auto-select strongest WPA network)")
-	}
+	fmt.Printf("   Target: %s\n", crackTarget)
 	if crackWordlist != "" {
 		fmt.Printf("   Wordlist: %s\n", crackWordlist)
 	}
@@ -117,7 +143,7 @@ func runCrack(cmd *cobra.Command, args []string) {
 	timeout := time.Duration(crackTimeout) * time.Second
 	results, err := crack.RunCrack(iface, crackTarget, crackWordlist, timeout)
 	if err != nil {
-		fmt.Printf("   %s Crack failed: %v\n\n", red("ERROR"), err)
+		failure(fmt.Sprintf("crack failed: %v", err), "Run `nowifi tools` to check the external tools.")
 		return
 	}
 
@@ -145,7 +171,7 @@ func runCrack(cmd *cobra.Command, args []string) {
 	if successCount > 0 {
 		fmt.Printf("   %s — %d technique(s) succeeded\n", green("Done"), successCount)
 	} else {
-		fmt.Printf("   %s — no techniques succeeded\n", yellow("Done"))
+		failure("no cracking technique recovered a password.", "Review the results above and check `nowifi tools`.")
 	}
 	fmt.Println()
 }

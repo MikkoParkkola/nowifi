@@ -34,6 +34,7 @@ import (
 
 // SSERelayServer is an SSE-based tunnel relay.
 type SSERelayServer struct {
+	policy   serverPolicy
 	server   *http.Server
 	ln       net.Listener
 	addr     string
@@ -49,6 +50,10 @@ type sseSession struct {
 
 // ListenSSERelay starts an SSE relay server.
 func ListenSSERelay(cfg HTTP3ServerConfig) (*SSERelayServer, error) {
+	policy, err := newServerPolicy(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Listen == "" {
 		cfg.Listen = "0.0.0.0:443"
 	}
@@ -69,8 +74,9 @@ func ListenSSERelay(cfg HTTP3ServerConfig) (*SSERelayServer, error) {
 	}
 
 	srv := &SSERelayServer{
-		ln:   ln,
-		addr: ln.Addr().String(),
+		policy: policy,
+		ln:     ln,
+		addr:   ln.Addr().String(),
 	}
 
 	mux := http.NewServeMux()
@@ -78,7 +84,7 @@ func ListenSSERelay(cfg HTTP3ServerConfig) (*SSERelayServer, error) {
 	mux.HandleFunc("/send", srv.handleSend)
 
 	srv.server = &http.Server{
-		Handler:           mux,
+		Handler:           policy.requireAuth(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -140,8 +146,7 @@ func (s *SSERelayServer) handleStream(w http.ResponseWriter, r *http.Request) {
 	// Dial target.
 	dialCtx, dialCancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer dialCancel()
-	var d net.Dialer
-	upstream, err := d.DialContext(dialCtx, "tcp", target)
+	upstream, err := s.policy.dial(dialCtx, target)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("dial: %v", err), http.StatusBadGateway)
 		return

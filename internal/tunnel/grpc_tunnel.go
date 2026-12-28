@@ -78,10 +78,11 @@ func StartGRPCTunnel(serverURL string, localPort int, timeout time.Duration) (*H
 	if clientInsecureTLSForTest {
 		tlsConf.InsecureSkipVerify = true //nolint:gosec // test-only
 	}
+	applyPin(tlsConf, serverURL)
 
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), timeout)
 	defer probeCancel()
-	probeConn, err := (&tls.Dialer{}).DialContext(probeCtx, "tcp", addr)
+	probeConn, err := (&tls.Dialer{Config: applyPin(nil, serverURL)}).DialContext(probeCtx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("grpc tunnel: TLS dial %s: %w", addr, err)
 	}
@@ -186,6 +187,7 @@ func handleGRPCSocks(client net.Conn, transport *http.Transport, serverBase stri
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, serverBase+grpcServicePath, pr)
 	req.Header.Set("Content-Type", "application/grpc")
 	req.Header.Set("TE", "trailers")
+	addAuth(req, serverBase)
 
 	// Send target as first gRPC message.
 	if err := grpcWriteFrame(pw, []byte(target)); err != nil {

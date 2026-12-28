@@ -16,7 +16,7 @@
 //
 //	G1 – Authorization assertion (shared with cloudflare_quick).
 //	G3 – No-anonymity disclosure: GitHub logs your account + source IP.
-//	     Rendered by setup.go step 6.
+//	     Rendered by `nowifi server create`.
 package server
 
 import (
@@ -54,7 +54,7 @@ var ErrCodespaceRepoNotConfigured = errors.New(
 	"codespace relay repo not configured.\n" +
 		"Fork https://github.com/MikkoParkkola/nowifi-codespace-relay then:\n" +
 		"  export NOWIFI_CODESPACE_REPO=<your-github-username>/nowifi-codespace-relay\n" +
-		"  nowifi server create -p github_codespace")
+		"  nowifi server create -p github-codespace")
 
 // ---------------------------------------------------------------------------
 // Package-level injection points (overridden in tests)
@@ -185,6 +185,9 @@ func setupGithubCodespace(ctx context.Context, opts CreateOpts) (*Info, error) {
 
 	if err := SaveServer(info); err != nil {
 		return info, fmt.Errorf("save server info: %w", err)
+	}
+	if err := persistConfigValue("tunnel_server", info.URL); err != nil {
+		return info, err
 	}
 
 	return info, nil

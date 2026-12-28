@@ -32,12 +32,12 @@ const (
 	DoQTunnel     ID = "doq_tunnel"             // DNS-over-QUIC tunnel
 	HTTP3Tunnel   ID = "http3_tunnel"           // HTTP/3-specific tunnel (QUIC Alt-Svc)
 	// Wave 21: Serverless, infrastructure-native techniques (2026-04).
-	DHCPRouteBypass ID = "dhcp_route_bypass" //nolint:gosec // G101 false positive on "bypass"; not a credential. CVE-2024-3661 TunnelVision.
+	DHCPRouteBypass      ID = "dhcp_route_bypass"      //nolint:gosec // G101 false positive on "bypass"; not a credential. CVE-2024-3661 TunnelVision.
 	ECHFronting          ID = "ech_fronting"           // TLS 1.3 Encrypted Client Hello SNI concealment
 	SecondaryIfaceBypass ID = "secondary_iface_bypass" //nolint:gosec // G101 false positive; not a credential.
 	WGOverWebSocket      ID = "wg_over_websocket"
-	MASQUETunnel         ID = "masque_tunnel"         // RFC 9298 CONNECT via HTTP/3 Extended CONNECT
-	WebTransportTunnel   ID = "webtransport_tunnel"   // RFC 9220 WebTransport over HTTP/3
+	MASQUETunnel         ID = "masque_tunnel"       // RFC 9298 CONNECT via HTTP/3 Extended CONNECT
+	WebTransportTunnel   ID = "webtransport_tunnel" // RFC 9220 WebTransport over HTTP/3
 	// Wave 22: Application-layer smuggling techniques (2026-04).
 	H2ConnectTunnel ID = "h2_connect_tunnel" // HTTP/2 CONNECT via gRPC-style framing
 	SSETunnel       ID = "sse_tunnel"        // Server-Sent Events streaming channel

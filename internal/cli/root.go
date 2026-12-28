@@ -3,22 +3,25 @@
 
 // Package cli implements the nowifi command-line interface using cobra.
 //
-// The root command (bare `nowifi`) runs the full audit pipeline:
-// detect portal -> probe leaks -> attempt bypass -> report.
-// Subcommands provide targeted functionality (diagnose, crack, tools, etc.).
+// The root command (bare `nowifi`) checks the connection, asks for
+// confirmation, probes the network, attempts bypass techniques, and keeps a
+// working session alive. Subcommands provide targeted functionality
+// (diagnose, crack, tools, etc.).
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
-
 	"time"
 
 	"github.com/MikkoParkkola/nowifi/internal/config"
 	"github.com/MikkoParkkola/nowifi/internal/crack"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
+	"github.com/MikkoParkkola/nowifi/internal/report"
+	"github.com/MikkoParkkola/nowifi/internal/server"
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
 	"github.com/MikkoParkkola/nowifi/internal/tunnel"
 	"github.com/spf13/cobra"
@@ -38,27 +41,27 @@ var rootCmd = &cobra.Command{
 	Version:           version,
 	PersistentPreRunE: validateFlags,
 	Run:               runAudit,
+	SilenceUsage:      true,
 }
 
 func buildRootLongDescription() string {
 	var b strings.Builder
 	totalTechniqueCount := techniques.BypassTechniqueCount() + crack.UserVisibleTechniqueCount
 
-	fmt.Fprintln(&b, "nowifi — WiFi security assessment tool.")
+	fmt.Fprintln(&b, "nowifi — WiFi security assessment tool for authorized use.")
 	fmt.Fprintln(&b)
-	fmt.Fprintln(&b, "Just run: sudo nowifi")
-	fmt.Fprintf(&b, "Detects portal, probes leaks, tries %d portal bypass techniques.\n", techniques.BypassTechniqueCount())
-	fmt.Fprintln(&b, "Browser works immediately. Ctrl+C restores everything.")
+	fmt.Fprintln(&b, "Start with: nowifi diagnose   (read-only)")
+	fmt.Fprintln(&b, "Then run:   sudo nowifi")
+	fmt.Fprintf(&b, "Checks the connection, asks before acting, and tries up to %d portal bypass techniques.\n", techniques.BypassTechniqueCount())
+	fmt.Fprintln(&b, "Ctrl+C stops the run and restores the network changes it made.")
 	fmt.Fprintln(&b)
-	fmt.Fprintf(&b, "%d techniques overall:\n", totalTechniqueCount)
+	fmt.Fprintf(&b, "%d techniques overall (see `nowifi techniques`):\n", totalTechniqueCount)
 	fmt.Fprintf(&b, "  Portal bypass (%d): nowifi\n", techniques.BypassTechniqueCount())
 	fmt.Fprintf(&b, "  WPA cracking (%d):   nowifi crack\n", crack.WPAGroupTechniqueCount)
 	fmt.Fprintf(&b, "  Smart cracking (%d): nowifi crack\n", crack.SmartGroupTechniqueCount)
 	fmt.Fprintln(&b)
-	fmt.Fprintln(&b, "Portal bypass techniques (in order):")
-	for _, info := range techniques.BypassTechniqueInfos() {
-		fmt.Fprintf(&b, "  %2d. %s\n", info.Number, info.HelpName)
-	}
+	fmt.Fprintln(&b, "Before going offline, run `nowifi setup` and `nowifi tools -d`.")
+	fmt.Fprintln(&b, "Server options are listed by `nowifi server flags`.")
 
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -84,61 +87,165 @@ var (
 	flagConnectIPServer string
 	flagECHServer       string
 	flagECHConfigB64    string
+	flagTunnelToken     string
+	flagTunnelCertPin   string
 	flagStealth         bool
 	flagFast            bool
 	flagProbeOnly       bool
 	flagDryRun          bool
 	flagAutoBypass      bool
+	flagAllowOthers     bool
+	flagPlain           bool
+	flagQuiet           bool
+	flagVerbose         bool
 )
+
+// serverFlag ties a root flag to its saved config key and validator.
+type serverFlag struct {
+	name     string
+	short    string
+	key      string
+	usage    string
+	value    *string
+	field    func(*config.Config) *string
+	validate func(string) (string, error)
+	hidden   bool
+}
+
+var serverFlags = []serverFlag{
+	{"tunnel-server", "t", "tunnel_server", "Chisel tunnel endpoint URL", &flagTunnelServer, func(c *config.Config) *string { return &c.TunnelServer }, platform.ValidateURL, false},
+	{"dns-domain", "d", "dns_domain", "DNS tunnel domain", &flagDNSDomain, func(c *config.Config) *string { return &c.DNSDomain }, platform.ValidateDomain, true},
+	{"icmp-server", "", "icmp_server", "ICMP tunnel server IP", &flagICMPServer, func(c *config.Config) *string { return &c.ICMPServer }, platform.ValidateIP, true},
+	{"cf-workers", "", "cf_workers_url", "Authenticated Cloudflare Workers proxy URL", &flagCFWorkers, func(c *config.Config) *string { return &c.CFWorkersURL }, validateCFWorkersConfigURL, true},
+	{"quic-server", "", "quic_server", "QUIC/Hysteria2 server address", &flagQUICServer, func(c *config.Config) *string { return &c.QUICServer }, platform.ValidateServerAddr, true},
+	{"ntp-server", "", "ntp_server", "NTP tunnel server IP", &flagNTPServer, func(c *config.Config) *string { return &c.NTPServer }, platform.ValidateIP, true},
+	{"vpn-server", "", "vpn_server", "VPN server (host:port) for VPN-on-port-53 technique", &flagVPNServer, func(c *config.Config) *string { return &c.VPNServer }, platform.ValidateServerAddr, true},
+	{"http3-server", "", "http3_server", "HTTP/3 tunnel server URL or host:port", &flagHTTP3Server, func(c *config.Config) *string { return &c.HTTP3Server }, validateURLOrServerAddr, true},
+	{"doq-server", "", "doq_server", "DNS-over-QUIC resolver host:port (default: dns.adguard.com:853)", &flagDoQServer, func(c *config.Config) *string { return &c.DoQServer }, platform.ValidateServerAddr, true},
+	{"ws-server", "", "ws_server", "WebSocket tunnel server URL (wss://...)", &flagWSServer, func(c *config.Config) *string { return &c.WSServer }, validateWSURL, true},
+	{"masque-server", "", "masque_server", "MASQUE proxy URL (https://...)", &flagMASQUEServer, func(c *config.Config) *string { return &c.MASQUEServer }, platform.ValidateURL, true},
+	{"wt-server", "", "wt_server", "WebTransport tunnel server URL (https://...)", &flagWTServer, func(c *config.Config) *string { return &c.WTServer }, platform.ValidateURL, true},
+	{"h2-proxy", "", "h2_proxy", "HTTP/2 CONNECT proxy URL (https://...)", &flagH2Proxy, func(c *config.Config) *string { return &c.H2Proxy }, platform.ValidateURL, true},
+	{"sse-server", "", "sse_server", "SSE relay server URL (https://...)", &flagSSEServer, func(c *config.Config) *string { return &c.SSEServer }, platform.ValidateURL, true},
+	{"grpc-server", "", "grpc_server", "gRPC tunnel server URL (https://...)", &flagGRPCServer, func(c *config.Config) *string { return &c.GRPCServer }, platform.ValidateURL, true},
+	{"connectip-server", "", "connectip_server", "CONNECT-IP proxy URL (https://...)", &flagConnectIPServer, func(c *config.Config) *string { return &c.ConnectIPServer }, platform.ValidateURL, true},
+	{"ech-server", "", "ech_server", "HTTPS URL of ECH-capable bypass proxy", &flagECHServer, func(c *config.Config) *string { return &c.ECHServer }, platform.ValidateURL, true},
+	{"ech-config-list", "", "ech_config_list", "Base64 ECHConfigList from the server's HTTPS DNS RR", &flagECHConfigB64, func(c *config.Config) *string { return &c.ECHConfigList }, nil, true},
+	{"tunnel-token", "", "tunnel_token", "Credential for your built-in tunnel server", &flagTunnelToken, func(c *config.Config) *string { return &c.TunnelToken }, validateTunnelToken, true},
+	{"tunnel-cert-pin", "", "tunnel_cert_pin", "SHA-256 fingerprint of your tunnel server certificate", &flagTunnelCertPin, func(c *config.Config) *string { return &c.TunnelCertPin }, tunnel.NormalizePin, true},
+}
+
+// savedFlags records which flags were filled from saved configuration.
+var savedFlags = map[string]bool{}
 
 func init() {
 	// Persistent flags (available to all subcommands).
-	rootCmd.PersistentFlags().StringVarP(&flagInterface, "interface", "i", "en0", "WiFi interface")
+	rootCmd.PersistentFlags().StringVarP(&flagInterface, "interface", "i", "", "Network interface (default: saved or detected Wi-Fi interface)")
 
-	// Root-only flags for the audit pipeline.
-	rootCmd.Flags().StringVarP(&flagTunnelServer, "tunnel-server", "t", "", "Chisel tunnel endpoint URL")
-	rootCmd.Flags().StringVarP(&flagDNSDomain, "dns-domain", "d", "", "DNS tunnel domain")
-	rootCmd.Flags().StringVar(&flagICMPServer, "icmp-server", "", "ICMP tunnel server IP")
-	rootCmd.Flags().StringVar(&flagCFWorkers, "cf-workers", "", "Authenticated Cloudflare Workers proxy URL")
-	rootCmd.Flags().StringVar(&flagQUICServer, "quic-server", "", "QUIC/Hysteria2 server address")
-	rootCmd.Flags().StringVar(&flagNTPServer, "ntp-server", "", "NTP tunnel server IP")
-	rootCmd.Flags().StringVar(&flagVPNServer, "vpn-server", "", "VPN server (host:port) for VPN-on-port-53 technique")
-	rootCmd.Flags().StringVar(&flagHTTP3Server, "http3-server", "", "HTTP/3-ALPN tunnel server URL or host:port (Wave 20)")
-	rootCmd.Flags().StringVar(&flagDoQServer, "doq-server", "", "DNS-over-QUIC resolver host:port (default: dns.adguard.com:853)")
-	rootCmd.Flags().StringVar(&flagWSServer, "ws-server", "", "WebSocket tunnel server URL (wss://...) (Wave 21 #25)")
-	rootCmd.Flags().StringVar(&flagMASQUEServer, "masque-server", "", "MASQUE proxy URL (https://...) for HTTP/3 Extended CONNECT (Wave 21 #27)")
-	rootCmd.Flags().StringVar(&flagWTServer, "wt-server", "", "WebTransport tunnel server URL (https://...) (Wave 21 #28)")
-	rootCmd.Flags().StringVar(&flagH2Proxy, "h2-proxy", "", "HTTP/2 CONNECT proxy URL (https://...) (Wave 22 #29)")
-	rootCmd.Flags().StringVar(&flagSSEServer, "sse-server", "", "SSE relay server URL (https://...) (Wave 22 #30)")
-	rootCmd.Flags().StringVar(&flagGRPCServer, "grpc-server", "", "gRPC tunnel server URL (https://...) (Wave 22 #31)")
-	rootCmd.Flags().StringVar(&flagConnectIPServer, "connectip-server", "", "CONNECT-IP proxy URL (https://...) (Wave 22 #32)")
-	rootCmd.Flags().StringVar(&flagECHServer, "ech-server", "", "HTTPS URL of ECH-capable bypass proxy (Wave 21 #24)")
-	rootCmd.Flags().StringVar(&flagECHConfigB64, "ech-config-list", "", "Base64 ECHConfigList from the server's HTTPS DNS RR")
+	for _, f := range serverFlags {
+		rootCmd.Flags().StringVarP(f.value, f.name, f.short, "", f.usage)
+		if f.hidden {
+			_ = rootCmd.Flags().MarkHidden(f.name)
+		}
+	}
 	rootCmd.Flags().BoolVar(&flagStealth, "stealth", true, "Randomized probe timing (default)")
 	rootCmd.Flags().BoolVar(&flagFast, "fast", false, "Skip stealth delays")
-	rootCmd.Flags().BoolVarP(&flagProbeOnly, "probe-only", "p", false, "Probe only, don't exploit")
-	rootCmd.Flags().BoolVar(&flagDryRun, "dry-run", false, "Read-only audit plan: detect, probe, and show feasible bypasses")
-	rootCmd.Flags().BoolVarP(&flagAutoBypass, "auto", "y", false, "Skip interactive prompt, auto-bypass immediately")
+	rootCmd.Flags().BoolVarP(&flagProbeOnly, "probe-only", "p", false, "Read-only diagnosis (same as nowifi diagnose)")
+	rootCmd.Flags().BoolVar(&diagnoseJSON, "json", false, "Print the --probe-only or --dry-run report as JSON")
+	rootCmd.Flags().BoolVar(&flagDryRun, "dry-run", false, "Read-only diagnosis listing feasible techniques (same as nowifi diagnose)")
+	rootCmd.Flags().BoolVarP(&flagAutoBypass, "auto", "y", false, "Confirm in advance that you are authorized and skip the prompt")
+	rootCmd.Flags().BoolVar(&flagAllowOthers, "allow-affects-others", false, "Enable techniques that affect other devices or the network operator")
+	rootCmd.PersistentFlags().BoolVar(&flagPlain, "plain", false, "Use plain text output without color or the full-screen view")
+	rootCmd.Flags().BoolVarP(&flagQuiet, "quiet", "q", false, "Print only the outcome")
+	rootCmd.Flags().BoolVarP(&flagVerbose, "verbose", "V", false, "Print detailed progress")
 
-	// Register subcommands.
-	rootCmd.AddCommand(diagnoseCmd)
-	rootCmd.AddCommand(crackCmd)
-	rootCmd.AddCommand(toolsCmd)
-	rootCmd.AddCommand(resetCmd)
-	rootCmd.AddCommand(serverCmd)
-	rootCmd.AddCommand(ecosystemCmd)
-	rootCmd.AddCommand(doctorCmd)
-	rootCmd.AddCommand(configCmd)
-	rootCmd.AddCommand(reconCmd)
-	rootCmd.AddCommand(setupCmd)
-	rootCmd.AddCommand(uiCmd)
-	rootCmd.AddCommand(menubarCmd)
-	rootCmd.AddCommand(scanCmd)
-	rootCmd.AddCommand(historyCmd)
-	rootCmd.AddCommand(watchCmd)
-	rootCmd.AddCommand(scoreCmd)
-	rootCmd.AddCommand(forensicsCmd)
-	rootCmd.AddCommand(reportCmd)
+	groups := []struct {
+		id, title string
+		cmds      []*cobra.Command
+	}{
+		{"assess", "Assess a network:", []*cobra.Command{diagnoseCmd, scanCmd, scoreCmd, reconCmd, forensicsCmd}},
+		{"connect", "Connect and recover:", []*cobra.Command{watchCmd, resetCmd, crackCmd, historyCmd, reportCmd}},
+		{"setup", "Set up:", []*cobra.Command{setupCmd, doctorCmd, toolsCmd, configCmd, serverCmd, techniquesCmd}},
+		{"other", "Other:", []*cobra.Command{uiCmd, menubarCmd, telemetryCmd, ecosystemCmd}},
+	}
+	for _, g := range groups {
+		rootCmd.AddGroup(&cobra.Group{ID: g.id, Title: g.title})
+		for _, c := range g.cmds {
+			c.GroupID = g.id
+			if c != telemetryCmd {
+				rootCmd.AddCommand(c)
+			}
+		}
+	}
+	serverCmd.AddCommand(serverFlagsCmd)
+}
+
+var techniquesCmd = &cobra.Command{
+	Use:   "techniques",
+	Short: "List portal techniques and what each one needs",
+	Run: func(cmd *cobra.Command, _ []string) {
+		out := cmd.OutOrStdout()
+		fmt.Fprintln(out, "Portal techniques, in the order they run:")
+		for _, info := range techniques.BypassTechniqueInfos() {
+			line := fmt.Sprintf("  %2d. %s", info.Number, info.HelpName)
+			if labels := techniques.Labels(info); len(labels) > 0 {
+				line += " [" + strings.Join(labels, ", ") + "]"
+			}
+			fmt.Fprintln(out, line)
+		}
+		fmt.Fprintln(out)
+		fmt.Fprintln(out, "finding only: reports a condition and does not carry your traffic.")
+		fmt.Fprintln(out, "needs server: requires an external endpoint (see `nowifi server`).")
+		fmt.Fprintln(out, "opt-in:       off unless --allow-affects-others is set.")
+	},
+}
+
+var serverFlagsCmd = &cobra.Command{
+	Use:   "flags",
+	Short: "List the server options accepted by `nowifi`",
+	Run: func(cmd *cobra.Command, _ []string) {
+		out := cmd.OutOrStdout()
+		fmt.Fprintln(out, "Server options for `nowifi`. Values are saved after they pass validation.")
+		for _, f := range serverFlags {
+			fmt.Fprintf(out, "  --%-18s %s\n", f.name, f.usage)
+		}
+	},
+}
+
+var (
+	detectInterface = platform.DefaultInterface
+	interfaceExists = platform.InterfaceExists
+)
+
+// resolveInterface picks the interface: flag, then saved config, then detection.
+func resolveInterface(cmd *cobra.Command) error {
+	if flagInterface != "" || cmd.Root().PersistentFlags().Changed("interface") {
+		if _, err := platform.ValidateInterface(flagInterface); err != nil {
+			return fmt.Errorf("--interface: %w", err)
+		}
+		return nil
+	}
+	if cfg, err := config.Load(); err == nil && cfg.Interface != "" {
+		if _, err := platform.ValidateInterface(cfg.Interface); err != nil {
+			return savedValueError("interface", err)
+		}
+		if interfaceExists(cfg.Interface) {
+			flagInterface = cfg.Interface
+			return nil
+		}
+		flagInterface = detectInterface()
+		if cfg.Interface != "en0" {
+			fmt.Fprintf(cmd.ErrOrStderr(), "nowifi: saved interface %q was not found; using %s\n", cfg.Interface, flagInterface)
+		}
+		return nil
+	}
+	flagInterface = detectInterface()
+	return nil
+}
+
+func savedValueError(key string, err error) error {
+	return fmt.Errorf("saved config value %q in %s is invalid: %w\nFix it with `nowifi config set %s <value>` or remove it with `nowifi config unset %s`",
+		key, config.Path(), err, key, key)
 }
 
 // loadConfigDefaults fills unset CLI flags from ~/.nowifi/config.json.
@@ -147,106 +254,77 @@ func init() {
 func loadConfigDefaults(cmd *cobra.Command) {
 	cfg, err := config.Load()
 	if err != nil {
-		return // silently use flag defaults on config error
+		fmt.Fprintf(cmd.ErrOrStderr(), "nowifi: warning: could not read %s: %v\n", config.Path(), err)
+		return
 	}
-
-	// Helper: set flag value from config if the flag wasn't explicitly provided.
-	fill := func(name, val string) {
-		flag := cmd.Flags().Lookup(name)
-		if flag != nil && val != "" && !cmd.Flags().Changed(name) && flag.Value.String() == "" {
-			_ = cmd.Flags().Set(name, val)
+	for _, f := range serverFlags {
+		val := *f.field(cfg)
+		if f.name == "cf-workers" && val == "" {
+			val = cfg.CFWorkers
+		}
+		if val != "" && !cmd.Flags().Changed(f.name) && *f.value == "" {
+			*f.value = val
+			savedFlags[f.name] = true
 		}
 	}
-
-	fill("tunnel-server", cfg.TunnelServer)
-	fill("dns-domain", cfg.DNSDomain)
-	fill("icmp-server", cfg.ICMPServer)
-	cfWorkers := cfg.CFWorkers
-	if cfWorkers == "" {
-		cfWorkers = cfg.CFWorkersURL
+	if !cmd.Flags().Changed("stealth") {
+		flagStealth = cfg.Stealth
 	}
-	fill("cf-workers", cfWorkers)
-	fill("quic-server", cfg.QUICServer)
-	fill("ntp-server", cfg.NTPServer)
-	fill("vpn-server", cfg.VPNServer)
-	fill("http3-server", cfg.HTTP3Server)
-	fill("doq-server", cfg.DoQServer)
-	fill("ws-server", cfg.WSServer)
-	fill("masque-server", cfg.MASQUEServer)
-	fill("wt-server", cfg.WTServer)
-	fill("h2-proxy", cfg.H2Proxy)
-	fill("sse-server", cfg.SSEServer)
-	fill("grpc-server", cfg.GRPCServer)
-	fill("connectip-server", cfg.ConnectIPServer)
-	fill("ech-server", cfg.ECHServer)
-	fill("ech-config-list", cfg.ECHConfigList)
+	if !cmd.Flags().Changed("allow-affects-others") {
+		flagAllowOthers = cfg.AllowAffectsOthers
+	}
 }
 
 // saveConfigFromFlags persists any newly-set server flags to config.
 // Only saves fields that were explicitly set via CLI (cmd.Flags().Changed).
+// Call it only after the flags have been validated.
 func saveConfigFromFlags(cmd *cobra.Command) {
 	cfg, err := config.Load()
 	if err != nil {
 		return
 	}
-
 	changed := false
-	save := func(name string, target *string, val string) {
-		if cmd.Flags().Changed(name) && val != "" && val != *target {
+	for _, f := range serverFlags {
+		val := *f.value
+		if !cmd.Flags().Changed(f.name) || savedFlags[f.name] || val == "" {
+			continue
+		}
+		target := f.field(cfg)
+		if val != *target {
 			*target = val
 			changed = true
 		}
+		if f.name == "cf-workers" && cfg.CFWorkers != val {
+			cfg.CFWorkers = val
+			changed = true
+		}
 	}
-
-	save("tunnel-server", &cfg.TunnelServer, flagTunnelServer)
-	save("dns-domain", &cfg.DNSDomain, flagDNSDomain)
-	save("icmp-server", &cfg.ICMPServer, flagICMPServer)
-	save("cf-workers", &cfg.CFWorkers, flagCFWorkers)
-	if cmd.Flags().Changed("cf-workers") && flagCFWorkers != "" && flagCFWorkers != cfg.CFWorkersURL {
-		cfg.CFWorkersURL = flagCFWorkers
-		changed = true
-	}
-	save("quic-server", &cfg.QUICServer, flagQUICServer)
-	save("ntp-server", &cfg.NTPServer, flagNTPServer)
-	save("vpn-server", &cfg.VPNServer, flagVPNServer)
-	save("http3-server", &cfg.HTTP3Server, flagHTTP3Server)
-	save("doq-server", &cfg.DoQServer, flagDoQServer)
-	save("ws-server", &cfg.WSServer, flagWSServer)
-	save("masque-server", &cfg.MASQUEServer, flagMASQUEServer)
-	save("wt-server", &cfg.WTServer, flagWTServer)
-	save("h2-proxy", &cfg.H2Proxy, flagH2Proxy)
-	save("sse-server", &cfg.SSEServer, flagSSEServer)
-	save("grpc-server", &cfg.GRPCServer, flagGRPCServer)
-	save("connectip-server", &cfg.ConnectIPServer, flagConnectIPServer)
-	save("ech-server", &cfg.ECHServer, flagECHServer)
-	save("ech-config-list", &cfg.ECHConfigList, flagECHConfigB64)
-
 	if changed {
 		_ = config.Save(cfg)
 	}
 }
 
-// autoDiscoverServers tries mDNS discovery for nowifi tunnel servers on the
-// local network. Only runs when no server flags are set (neither CLI nor config).
+var discoverServers = tunnel.DiscoverServers
+
+// autoDiscoverServers offers a nowifi tunnel server advertised on the local
+// network. It is used only when the user agrees.
 func autoDiscoverServers(cmd *cobra.Command) {
-	// Only discover if no server flags are set at all.
-	serverFlags := []string{
+	serverFlagNames := []string{
 		"tunnel-server", "masque-server", "wt-server", "h2-proxy",
 		"sse-server", "grpc-server", "connectip-server", "http3-server",
 		"ws-server", "ech-server",
 	}
-	for _, name := range serverFlags {
+	for _, name := range serverFlagNames {
 		if f := cmd.Flags().Lookup(name); f != nil && f.Value.String() != "" {
 			return // at least one server configured, skip discovery
 		}
 	}
 
-	servers, err := tunnel.DiscoverServers(2 * time.Second)
+	servers, err := discoverServers(2 * time.Second)
 	if err != nil || len(servers) == 0 {
 		return
 	}
 
-	// Map discovered servers to the appropriate flags.
 	flagMap := map[string]string{
 		"quic":      "http3-server",
 		"h3":        "masque-server",
@@ -256,158 +334,88 @@ func autoDiscoverServers(cmd *cobra.Command) {
 		"connectip": "connectip-server",
 	}
 
+	out := cmd.ErrOrStderr()
 	for _, srv := range servers {
-		if flagName, ok := flagMap[srv.Mode]; ok {
-			if f := cmd.Flags().Lookup(flagName); f != nil && f.Value.String() == "" {
-				_ = cmd.Flags().Set(flagName, srv.URL)
-				fmt.Fprintf(cmd.OutOrStdout(), "  Auto-discovered %s server: %s\n", srv.Mode, srv.URL)
-			}
+		flagName, ok := flagMap[srv.Mode]
+		if !ok {
+			continue
 		}
+		f := cmd.Flags().Lookup(flagName)
+		if f == nil || f.Value.String() != "" {
+			continue
+		}
+		if _, err := platform.ValidateURL(srv.URL); err != nil {
+			continue
+		}
+		fmt.Fprintf(out, "Found a nowifi %s server on this network: %s\n", srv.Mode, srv.URL)
+		if !interactiveInput() || !confirm(out, "Send your traffic through this server?") {
+			fmt.Fprintln(out, "Not using the discovered server.")
+			continue
+		}
+		_ = f.Value.Set(srv.URL)
 	}
 }
 
 // validateFlags validates all user-provided CLI flags at the boundary
 // before they can reach any exec.Command call. Rejects invalid input early.
 func validateFlags(cmd *cobra.Command, args []string) error {
+	if flagPlain {
+		useColor = false
+		report.DisableColor()
+	}
+	if err := resolveInterface(cmd); err != nil {
+		// Let the user repair a bad saved interface with `nowifi config`.
+		if cmd == configCmd || cmd.Parent() == configCmd {
+			flagInterface = detectInterface()
+		} else {
+			return err
+		}
+	}
 	if cmd.Parent() != nil {
-		if _, err := platform.ValidateInterface(flagInterface); err != nil {
-			return fmt.Errorf("--interface: %w", err)
+		if cfg, err := config.Load(); err == nil {
+			flagStealth = cfg.Stealth
 		}
 		return nil
 	}
 
+	if diagnoseJSON && !flagDryRun && !flagProbeOnly {
+		return fmt.Errorf("--json needs --probe-only or --dry-run; for example: nowifi --dry-run --json")
+	}
 	// Load saved config as defaults for unset flags.
 	loadConfigDefaults(cmd)
-	// Save any new flag values for future runs.
+	if err := validateServerFlags(); err != nil {
+		return err
+	}
+	// Save new flag values only once they are known to be valid.
 	saveConfigFromFlags(cmd)
-	// Try mDNS discovery if no servers configured.
-	autoDiscoverServers(cmd)
-	// Interface name: must be a valid network interface identifier.
-	if _, err := platform.ValidateInterface(flagInterface); err != nil {
-		return fmt.Errorf("--interface: %w", err)
-	}
+	return configureClientSecurity()
+}
 
-	// Tunnel server: must be a valid URL if provided.
-	if flagTunnelServer != "" {
-		if _, err := platform.ValidateURL(flagTunnelServer); err != nil {
-			return fmt.Errorf("--tunnel-server: %w", err)
+func validateServerFlags() error {
+	for _, f := range serverFlags {
+		val := *f.value
+		if val == "" || f.validate == nil {
+			continue
 		}
-	}
-
-	// DNS domain: must be a valid domain name if provided.
-	if flagDNSDomain != "" {
-		if _, err := platform.ValidateDomain(flagDNSDomain); err != nil {
-			return fmt.Errorf("--dns-domain: %w", err)
-		}
-	}
-
-	// ICMP server: must be a valid IP address if provided.
-	if flagICMPServer != "" {
-		if _, err := platform.ValidateIP(flagICMPServer); err != nil {
-			return fmt.Errorf("--icmp-server: %w", err)
-		}
-	}
-
-	// CF Workers URL: must be a valid URL if provided.
-	if flagCFWorkers != "" {
-		if _, err := platform.ValidateURL(flagCFWorkers); err != nil {
-			return fmt.Errorf("--cf-workers: %w", err)
-		}
-		if !cfWorkersURLHasToken(flagCFWorkers) {
-			return fmt.Errorf("--cf-workers: missing nowifi_token query parameter; recreate the Worker with `nowifi server create -p cloudflare`")
-		}
-	}
-
-	// QUIC server: must be a valid server address if provided.
-	if flagQUICServer != "" {
-		if _, err := platform.ValidateServerAddr(flagQUICServer); err != nil {
-			return fmt.Errorf("--quic-server: %w", err)
-		}
-	}
-
-	// NTP server: must be a valid IP address if provided.
-	if flagNTPServer != "" {
-		if _, err := platform.ValidateIP(flagNTPServer); err != nil {
-			return fmt.Errorf("--ntp-server: %w", err)
-		}
-	}
-
-	// VPN server: must be a valid server address if provided.
-	if flagVPNServer != "" {
-		if _, err := platform.ValidateServerAddr(flagVPNServer); err != nil {
-			return fmt.Errorf("--vpn-server: %w", err)
-		}
-	}
-
-	// HTTP/3 server: must be a valid URL or server address if provided.
-	if flagHTTP3Server != "" {
-		// Accept either URL form or host:port form.
-		if _, urlErr := platform.ValidateURL(flagHTTP3Server); urlErr != nil {
-			if _, addrErr := platform.ValidateServerAddr(flagHTTP3Server); addrErr != nil {
-				return fmt.Errorf("--http3-server: invalid URL or host:port: %w", urlErr)
+		if _, err := f.validate(val); err != nil {
+			msg := strings.ReplaceAll(err.Error(), val, server.RedactURLSecrets(val))
+			if f.name == "tunnel-token" {
+				msg = "invalid tunnel credential"
 			}
+			clean := errors.New(msg)
+			if savedFlags[f.name] {
+				return savedValueError(f.key, clean)
+			}
+			return fmt.Errorf("--%s: %w", f.name, clean)
 		}
 	}
-
-	// DoQ server: must be a valid server address if provided.
-	if flagDoQServer != "" {
-		if _, err := platform.ValidateServerAddr(flagDoQServer); err != nil {
-			return fmt.Errorf("--doq-server: %w", err)
-		}
-	}
-
-	// MASQUE server: must be a valid URL if provided.
-	if flagMASQUEServer != "" {
-		if _, err := platform.ValidateURL(flagMASQUEServer); err != nil {
-			return fmt.Errorf("--masque-server: %w", err)
-		}
-	}
-
-	// H2 proxy: must be a valid URL if provided.
-	if flagH2Proxy != "" {
-		if _, err := platform.ValidateURL(flagH2Proxy); err != nil {
-			return fmt.Errorf("--h2-proxy: %w", err)
-		}
-	}
-
-	// SSE server: must be a valid URL if provided.
-	if flagSSEServer != "" {
-		if _, err := platform.ValidateURL(flagSSEServer); err != nil {
-			return fmt.Errorf("--sse-server: %w", err)
-		}
-	}
-
-	// gRPC server: must be a valid URL if provided.
-	if flagGRPCServer != "" {
-		if _, err := platform.ValidateURL(flagGRPCServer); err != nil {
-			return fmt.Errorf("--grpc-server: %w", err)
-		}
-	}
-
-	// CONNECT-IP server: must be a valid URL if provided.
-	if flagConnectIPServer != "" {
-		if _, err := platform.ValidateURL(flagConnectIPServer); err != nil {
-			return fmt.Errorf("--connectip-server: %w", err)
-		}
-	}
-
-	// WebTransport server: must be a valid URL if provided.
-	if flagWTServer != "" {
-		if _, err := platform.ValidateURL(flagWTServer); err != nil {
-			return fmt.Errorf("--wt-server: %w", err)
-		}
-	}
-
-	// ECH server: must be a valid URL if provided.
-	if flagECHServer != "" {
-		if _, err := platform.ValidateURL(flagECHServer); err != nil {
-			return fmt.Errorf("--ech-server: %w", err)
-		}
-	}
-	// ECH config list: non-empty strings should be plausibly base64. Deep
-	// decoding happens at dial time.
-
 	return nil
+}
+
+func configureClientSecurity() error {
+	return tunnel.SetClientSecurity(flagTunnelToken, flagTunnelCertPin,
+		flagTunnelServer, flagHTTP3Server, flagMASQUEServer, flagWTServer,
+		flagH2Proxy, flagSSEServer, flagGRPCServer, flagConnectIPServer)
 }
 
 func cfWorkersURLHasToken(raw string) bool {
@@ -418,12 +426,22 @@ func cfWorkersURLHasToken(raw string) bool {
 	return u.Query().Get("nowifi_token") != ""
 }
 
+// exitCode is set by commands that report a failure without returning an error.
+var exitCode int
+
+func fail() { exitCode = 1 }
+
 // Execute runs the root command. Called from main.
 func Execute() {
 	// Override version template to match the style: "nowifi v0.2.0".
 	rootCmd.SetVersionTemplate(fmt.Sprintf("nowifi v%s\n", version))
 
-	if err := rootCmd.Execute(); err != nil {
+	err := rootCmd.Execute()
+	config.RestoreOwnership()
+	if err != nil {
 		os.Exit(1)
+	}
+	if exitCode != 0 {
+		os.Exit(exitCode)
 	}
 }

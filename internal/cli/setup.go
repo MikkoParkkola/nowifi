@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 
+	"github.com/MikkoParkkola/nowifi/internal/config"
 	"github.com/MikkoParkkola/nowifi/internal/detect"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/server"
@@ -22,221 +24,159 @@ var setupCmd = &cobra.Command{
 	Short: "Interactive first-time setup wizard",
 	Long: `Interactive first-time setup wizard.
 
-Checks your system, installs missing tools, and configures nowifi.
-Run this once after installing nowifi.`,
-	Run: runSetup,
+Asks which network interface to use, whether to download optional tools,
+and whether you have a tunnel server. Answers are saved to your
+configuration. Run this once after installing nowifi.`,
+	RunE: runSetup,
 }
 
-// telemetryIsEnabled is a thin wrapper so setup.go doesn't import the
-// telemetry package at the top level (avoids circular import risk).
 func telemetryIsEnabled() bool { return telemetry.IsEnabled() }
 
-func runSetup(cmd *cobra.Command, args []string) {
-	fmt.Println("\nnowifi — Setup Wizard")
-	fmt.Println()
-
-	// 1. System check.
-	fmt.Println("1. System check")
-	fmt.Printf("   Go %s  %s/%s\n", runtime.Version(), runtime.GOOS, runtime.GOARCH)
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		fmt.Printf("   Unsupported OS: %s. nowifi supports macOS and Linux.\n", runtime.GOOS)
-		return
-	}
-	fmt.Println("   OK")
-
-	// 2. WiFi interface.
-	fmt.Println("\n2. WiFi interface")
-	iface := "en0"
-	if runtime.GOOS == "linux" {
-		iface = "wlan0"
-	}
-	fmt.Printf("   Interface: %s\n", iface)
-	wifi, wifiErr := platform.GetWifiInfo(iface)
-	if wifiErr == nil && wifi != nil {
-		fmt.Printf("   SSID: %s  Signal: %d dBm\n", wifi.SSID, wifi.RSSI)
-	} else {
-		fmt.Println("   Not connected (run setup after connecting to WiFi)")
-	}
-
-	// 3. External tools.
-	fmt.Println("\n3. External tools")
-	toolNames := []string{"chisel", "hysteria", "iodine", "hans", "hcxdumptool", "hashcat", "aircrack-ng", "cloudflared"}
-	for _, t := range toolNames {
-		path := toolchain.FindTool(t)
-		if path != "" {
-			fmt.Printf("   %s  %-18s %s\n", green("OK"), t, path)
-		} else {
-			fmt.Printf("   %s  %-18s not installed\n", dim("--"), t)
-		}
-	}
-
-	// 4. Quick test.
-	fmt.Println("\n4. Quick test")
-	fmt.Println("   Running portal detection (read-only)...")
-	portalInfo := detect.DetectPortal(iface)
-	if portalInfo.IsCaptive {
-		fmt.Printf("   Captive portal detected: %s\n", string(portalInfo.Type))
-		if portalInfo.Vendor != "" {
-			fmt.Printf("   Vendor: %s\n", portalInfo.Vendor)
-		}
-	} else {
-		fmt.Println("   No captive portal (network appears open)")
-	}
-
-	// 5. Offline readiness check.
-	fmt.Println("\n5. Offline readiness")
-	fmt.Println("   nowifi often runs WITHOUT internet (behind a portal or cracking WiFi).")
-	fmt.Println("   Make sure you have everything BEFORE going to the target location:")
-	fmt.Println()
-
-	allReady := true
-	// Check downloadable tools.
-	for _, t := range []string{"chisel", "hysteria"} {
-		if toolchain.FindTool(t) == "" {
-			fmt.Printf("   %s  %s — run: nowifi tools -d (requires internet)\n", yellow("MISSING"), t)
-			allReady = false
-		}
-	}
-	// Check for wordlists (for WPA cracking).
-	wordlistPaths := []string{
-		"/usr/share/wordlists/rockyou.txt",
-		"/usr/share/wordlists/rockyou.txt.gz",
-		"/opt/homebrew/share/wordlists/rockyou.txt",
-	}
-	hasWordlist := false
-	for _, p := range wordlistPaths {
-		if _, statErr := os.Stat(p); statErr == nil {
-			hasWordlist = true
-			break
-		}
-	}
-	if !hasWordlist {
-		fmt.Println("   NOTE    No wordlist found (rockyou.txt). For WPA cracking:")
-		fmt.Println("           On Kali: already included")
-		fmt.Println("           On macOS: brew install seclists")
-		fmt.Println("           The top 1000 WiFi passwords are embedded in the binary.")
-	} else {
-		fmt.Println("   OK     Wordlist available for WPA cracking")
-	}
-
-	if allReady {
-		fmt.Println("   OK     All tools ready for offline use")
-	}
-
-	// 6. Public endpoint (auto cascade).
-	//
-	// G3 – mandatory disclosure printed immediately before cascade attempt.
-	fmt.Println("\n6. Public endpoint (auto)")
-	fmt.Println()
-	fmt.Println("   Note: Cloudflare logs the source IP of any tunnel you open. Tunnels are")
-	fmt.Println("   not anonymous. Use only against networks you are authorized to assess.")
-	fmt.Println()
-	fmt.Println("   Trying providers in order (free, no account):")
-	setupPublicEndpointCascade()
-
-	// 7. Anonymous telemetry (opt-in).
-	fmt.Println("\n7. Anonymous telemetry")
-	fmt.Println("   nowifi can send anonymous data about which bypass techniques")
-	fmt.Println("   succeed on which captive portals. Purpose: security research")
-	fmt.Println("   and better technique ordering in future releases.")
-	fmt.Println()
-	fmt.Println("   Collected: technique, success, provider, duration, version, country")
-	fmt.Println("   Never collected: IP, MAC, SSID, portal URL, DNS names")
-	fmt.Println()
-	if telemetryIsEnabled() {
-		fmt.Println("   OK     Telemetry already enabled")
-	} else {
-		fmt.Println("   Enable later: nowifi telemetry enable")
-		fmt.Println("   Details:      nowifi telemetry enable --help")
-	}
-
-	// 8. Summary.
-	fmt.Println("\n8. Ready!")
-	fmt.Println("   Available commands:")
-	fmt.Println()
-	fmt.Println("   sudo nowifi          Auto-detect and bypass (works offline)")
-	fmt.Println("   nowifi diagnose      Read-only network assessment (works offline)")
-	fmt.Println("   nowifi crack         WPA password cracking (works offline)")
-	fmt.Println("   nowifi tools -d      Download tools (run NOW while online)")
-	fmt.Println("   nowifi server create Set up tunnel server (run NOW while online)")
-	fmt.Println("   nowifi doctor        System health check")
-	fmt.Println("   nowifi reset         Restore network after crash")
-	fmt.Println()
-	fmt.Println("   TIP: Run 'nowifi tools -d' and 'nowifi server create' BEFORE")
-	fmt.Println("        going to a location where you'll need nowifi.")
-	fmt.Println()
+// setupAnswers collects the wizard's choices.
+type setupAnswers struct {
+	Interface    string
+	TunnelServer string
+	Download     bool
+	Telemetry    bool
 }
 
-// setupPublicEndpointCascade tries providers in priority order:
-//
-//  1. cloudflare_quick   — ephemeral trycloudflare.com, zero-config, no account
-//  2. github_codespace   — GitHub Codespace relay (opt-in via NOWIFI_CODESPACE_REPO)
-//  3. cloudflare_worker  — wrangler-deployed Worker, requires CF account
-//
-// Short-circuits if any tunnel endpoint is already active.
-// [2/3] is silently skipped when NOWIFI_CODESPACE_REPO is unset — users opt in
-// by setting the env var; we never prompt for it during setup.
-func setupPublicEndpointCascade() {
-	// Short-circuit: already active.
-	servers, _ := server.ListServers()
-	for _, s := range servers {
-		if s.Provider == "cloudflare_quick" || s.Provider == "cloudflare_worker" ||
-			s.Provider == "github_codespace" {
-			fmt.Printf("   %s Endpoint already active: %s\n", green("OK"), s.URL)
-			return
+func askSetup(detected string, cfg *config.Config, missingTools []string) setupAnswers {
+	out := os.Stdout
+	var a setupAnswers
+
+	fmt.Println("\n1. Network interface")
+	for {
+		answer, ok := readLine(out, fmt.Sprintf("   Use %s? Press Enter to accept, or type another name: ", detected))
+		if !ok || answer == "" {
+			a.Interface = detected
+			break
 		}
+		if _, err := platform.ValidateInterface(answer); err != nil || !interfaceExists(answer) {
+			fmt.Printf("   %q is not an available interface.\n", answer)
+			continue
+		}
+		a.Interface = answer
+		break
 	}
 
-	// [1/3] cloudflare_quick — fastest, zero-config.
-	fmt.Print("     [1/3] cloudflared quick tunnel ....... ")
-	if toolchain.FindTool("cloudflared") != "" {
-		info, err := server.SetupCloudflareQuickTunnel(context.Background(), "http://localhost:8080", 0)
-		if err != nil {
-			fmt.Printf("%s (%v)\n", dim("SKIP"), err)
-		} else {
-			fmt.Printf("%s %s\n", green("OK"), info.URL)
-			return
-		}
+	fmt.Println("\n2. Optional tools")
+	if len(missingTools) == 0 {
+		fmt.Println("   The recommended tunnel tools are installed.")
 	} else {
-		fmt.Printf("%s (cloudflared not installed)\n", dim("SKIP"))
+		fmt.Printf("   Not installed: %s. They are only needed for some tunnel techniques.\n", strings.Join(missingTools, ", "))
+		a.Download = confirm(out, "   Download them now?")
 	}
 
-	// [2/3] github_codespace — opt-in via NOWIFI_CODESPACE_REPO env var.
-	if repo := os.Getenv("NOWIFI_CODESPACE_REPO"); repo != "" {
-		fmt.Print("     [2/3] github codespace relay ......... ")
-		p, ok := server.Get("github_codespace")
-		if ok {
-			info, err := p.Create(context.Background(), server.CreateOpts{
-				Extra: map[string]string{"repo": repo},
-			})
-			if err != nil {
-				fmt.Printf("%s (%v)\n", dim("SKIP"), err)
+	fmt.Println("\n3. Tunnel server")
+	if cfg.TunnelServer != "" {
+		fmt.Printf("   Saved: %s\n", server.RedactURLSecrets(cfg.TunnelServer))
+	}
+	fmt.Println("   Optional. You can create one later with `nowifi server create`.")
+	for {
+		answer, ok := readLine(out, "   Chisel tunnel URL (Enter to skip): ")
+		if !ok || answer == "" {
+			break
+		}
+		normalized, err := platform.ValidateURL(answer)
+		if err != nil {
+			fmt.Printf("   %v\n", err)
+			continue
+		}
+		a.TunnelServer = normalized
+		break
+	}
+
+	fmt.Println("\n4. Anonymous telemetry")
+	if telemetryIsEnabled() {
+		fmt.Println("   Already enabled.")
+	} else {
+		fmt.Println("   Collected only if enabled: technique, success, provider, duration, version, country.")
+		fmt.Println("   Never collected: IP, MAC, SSID, portal URL, DNS names.")
+		a.Telemetry = confirm(out, "   Enable anonymous telemetry?")
+	}
+	return a
+}
+
+func saveSetup(cfg *config.Config, a setupAnswers) error {
+	cfg.Interface = a.Interface
+	if a.TunnelServer != "" {
+		cfg.TunnelServer = a.TunnelServer
+	}
+	return config.Save(cfg)
+}
+
+func runSetup(cmd *cobra.Command, args []string) error {
+	fmt.Println("\nnowifi — Setup Wizard")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		return fmt.Errorf("unsupported OS %s: nowifi supports macOS and Linux", runtime.GOOS)
+	}
+	if !interactiveInput() {
+		return fmt.Errorf("setup needs an interactive terminal; use `nowifi config set` in scripts")
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("could not read %s: %w", config.Path(), err)
+	}
+
+	var missing []string
+	for _, t := range []string{"chisel", "hysteria", "cloudflared"} {
+		if toolchain.FindTool(t) == "" {
+			missing = append(missing, t)
+		}
+	}
+	a := askSetup(flagInterface, cfg, missing)
+	if err := saveSetup(cfg, a); err != nil {
+		return fmt.Errorf("could not save configuration: %w", err)
+	}
+	flagInterface = a.Interface
+	fmt.Printf("\n   Saved to %s\n", config.Path())
+
+	if a.Download {
+		for _, t := range missing {
+			fmt.Printf("   Downloading %s... ", t)
+			if _, err := toolchain.DownloadTool(t); err != nil {
+				fmt.Printf("failed: %v\n", err)
 			} else {
-				fmt.Printf("%s %s\n", green("OK"), info.URL)
-				return
+				fmt.Println("done")
 			}
-		} else {
-			fmt.Printf("%s (provider not registered)\n", dim("SKIP"))
+		}
+	}
+	if a.Telemetry {
+		if err := telemetry.Enable(); err != nil {
+			fmt.Printf("   Could not enable telemetry: %v\n", err)
 		}
 	}
 
-	// [3/3] cloudflare_worker — needs wrangler + CF account.
-	fmt.Print("     [3/3] cloudflared worker (wrangler) .. ")
-	if toolchain.FindTool("wrangler") != "" {
-		info, err := server.SetupCloudflareWorker()
-		if err != nil {
-			fmt.Printf("%s (%v)\n", dim("SKIP"), err)
-		} else {
-			fmt.Printf("%s %s\n", green("OK"), info.URL)
-			fmt.Println("   Free tier: 100,000 requests/day")
-			return
-		}
-	} else {
-		fmt.Printf("%s (wrangler not installed)\n", dim("SKIP"))
-	}
+	fmt.Println("\n5. Connection check")
+	portalInfo := detect.DetectPortal(flagInterface)
+	printConnectionStatus(os.Stdout, describeConnection(portalInfo, checkOnline(context.Background())))
 
+	fmt.Println("\n6. Readiness")
+	checks := collectDoctorChecks()
+	printDoctorChecks(checks)
 	fmt.Println()
-	fmt.Println("   No public endpoint configured (optional).")
-	fmt.Println("   Install cloudflared: brew install cloudflared")
-	fmt.Println("   Then: nowifi server create -p cloudflare-quick")
+	if !requiredChecksOK(checks) {
+		failure("setup is not complete.", "Fix the failed required checks above and run `nowifi doctor`.")
+		return nil
+	}
+	fmt.Println("  Ready for `nowifi diagnose` and `sudo nowifi`.")
+	if !anyConfiguredServer(cfg) {
+		fmt.Println("  No tunnel server is configured, so techniques that need one will be skipped.")
+		fmt.Println("  Create one while online with `nowifi server create`.")
+	}
+	fmt.Println()
+	return nil
+}
+
+func anyConfiguredServer(cfg *config.Config) bool {
+	for _, f := range serverFlags {
+		switch f.name {
+		case "tunnel-token", "tunnel-cert-pin", "ech-config-list", "doq-server":
+			continue
+		}
+		if *f.field(cfg) != "" {
+			return true
+		}
+	}
+	return cfg.CFWorkers != ""
 }

@@ -33,6 +33,8 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"github.com/MikkoParkkola/nowifi/internal/config"
 )
 
 // DefaultEndpoint is the public nowifi telemetry Cloudflare Worker.
@@ -58,7 +60,7 @@ type Config struct {
 
 // configFile returns the path to ~/.nowifi/telemetry.json.
 func configFile() string {
-	home, err := os.UserHomeDir()
+	home, err := config.HomeDir()
 	if err != nil {
 		return ""
 	}

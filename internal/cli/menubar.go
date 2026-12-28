@@ -19,12 +19,12 @@ var menubarCmd = &cobra.Command{
 	Short: "Launch macOS menubar app with web dashboard",
 	Long: `Launch the macOS system tray (menubar) application.
 
-Shows a "NW" icon in the macOS menu bar with quick actions:
-  - Run Audit
+Shows the connection status in the macOS menu bar with quick actions:
+  - Check Connection
   - Diagnose
   - Probe Only
   - Open Dashboard (web browser)
-  - Reset Network
+  - Clear Results
   - Quit
 
 The web dashboard also starts on the configured port.
@@ -39,9 +39,18 @@ func init() {
 func runMenubar(cmd *cobra.Command, args []string) {
 	fmt.Printf("\nnowifi v%s -- Menubar + Dashboard\n\n", version)
 
+	if err := configureDashboard(cmd); err != nil {
+		failure(err.Error(), "Run `nowifi config list` to review saved values.")
+		return
+	}
+	ln, err := ui.Listen(menubarPort)
+	if err != nil {
+		failure(fmt.Sprintf("could not start the dashboard: %v", err), "Try another port with `nowifi menubar --port 8322`.")
+		return
+	}
 	// Start the web dashboard in the background.
 	go func() {
-		if err := ui.Serve(menubarPort); err != nil {
+		if err := ui.ServeListener(ln); err != nil {
 			fmt.Printf("Dashboard error: %v\n", err)
 		}
 	}()

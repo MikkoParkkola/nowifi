@@ -6,6 +6,42 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- Built-in tunnel servers require a per-user credential, refuse private and
+  local targets by default, and use a pinned certificate. VPS servers get
+  their own credential and pinned certificate. The UDP bridge requires a token.
+- Techniques that affect other devices or the network operator are opt-in
+  (`--allow-affects-others`). `crack` requires `--target` and confirmation.
+- Failure reports omit the network name, show the full text before consent,
+  and remember a refusal.
+- The web dashboard accepts actions only from its own page.
+
+### Changed
+
+- `sudo nowifi` stops when already online and asks for confirmation before
+  changing the network. Success is reported only when traffic works.
+- Network changes are journaled and restored on interrupt, termination, and
+  terminal close. `reset` replays a leftover journal.
+- The active Wi-Fi interface is detected, saved configuration is honored, and
+  `sudo` runs use the invoking user's configuration.
+- `setup` is an interactive wizard. `diagnose` reports the connection state in
+  plain language, and `--dry-run` and `-p` run the same check.
+- Help is grouped, failures exit non-zero with a next step, and `doctor` and
+  `tools` separate required and optional checks.
+- Codespace servers are saved to the configuration, and destroying a server
+  removes its saved address.
+- Offline interfaces are reported as offline, and a network name hidden by
+  macOS is no longer stored as the SSID.
+- The dashboard checks the connection on start, uses saved servers, and shows
+  the portal login page. The menubar shows the connection status.
+
+### Added
+
+- `--plain`, `--quiet`, `--verbose`, `--json`, `nowifi techniques`,
+  `nowifi server flags`, `history show`, and `history clear`.
+- `docs/REFERENCE.md`, generated from the command tree and technique registry.
+
 ## [0.16.4] - 2026-12-27
 
 ### Security
@@ -93,7 +129,7 @@ records that cut so later notes can refer to it.
 
 ### Added
 
-- libp2p provider for P2P tunnel peers (server mode).
+- libp2p provider scaffold for P2P tunnel peers (not functional and not offered in help).
 - Captive-resistant `HasInternet` quorum verifier, so bypass detection is not
   fooled by a portal that answers every probe (#31).
 

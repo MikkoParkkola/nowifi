@@ -24,6 +24,8 @@ type WifiInfo struct {
 	Channel  string
 	Security string
 	RSSI     int // signal strength in dBm
+	// NameHint is a guess at the network name when the OS hides the SSID.
+	NameHint string
 }
 
 // ArpEntry represents a single ARP table row.
@@ -56,6 +58,10 @@ type StealthState struct {
 	OriginalIPv6HopLimit int
 	PFRulesAdded         bool // On Linux, reused for iptables rules.
 	PFWasEnabled         bool
+	// Interface is the interface the firewall rules were attached to.
+	Interface string
+	// Rules lists the firewall rules that were actually added (Linux).
+	Rules []string
 }
 
 var (

@@ -156,6 +156,17 @@ type Config struct {
 	// Techniques in IneffectiveTechniques are skipped entirely.
 	// Empty string = use canonical technique ordering.
 	InflightProvider string
+	// Context cancels the run. Nil means no cancellation.
+	Context context.Context
+	// State records network changes so they are undone on exit.
+	State StateTracker
+	// AllowAffectsOthers enables techniques that use another device's
+	// session or the network operator's administration.
+	AllowAffectsOthers bool
+	// OnStart is called before each technique runs.
+	OnStart func(name string, index, total int)
+	// OnResult is called after each technique finishes.
+	OnResult func(Result)
 }
 
 // Result records the outcome of a single bypass attempt.
@@ -167,6 +178,9 @@ type Result struct {
 	Details     string
 	Remediation string
 	Tunnel      *tunnel.Handle
+	// Finding marks an observation that does not carry the user's traffic.
+	Finding bool
+	cleanup func()
 }
 
 type resultOption func(*Result)
@@ -211,7 +225,9 @@ func successResult(method Method, details string, opts ...resultOption) Result {
 
 func findingResult(method Method, details string, opts ...resultOption) Result {
 	metadata, _ := techniques.FindingResultMetadataByID(techniques.ID(method))
-	return buildTechniqueResult(method, false, details, metadata, opts...)
+	r := buildTechniqueResult(method, false, details, metadata, opts...)
+	r.Finding = true
+	return r
 }
 
 // ---------------------------------------------------------------------------
@@ -274,32 +290,60 @@ func RunBypasses(probes *ProbeResults, config *Config, plat PlatformOps) []Resul
 	if plat == nil {
 		plat = &defaultPlatformOps{}
 	}
+	ctx := config.ctx()
+	guarded := &guardedPlatform{PlatformOps: plat, ctx: ctx}
+	defer guarded.settle()
 
 	hasServer := config.TunnelServer != ""
 	if !hasServer {
-		logStatus("No tunnel server configured -- trying serverless techniques first.")
-		logStatus("Tip: `nowifi server create` deploys a free Cloudflare Worker (~30s).")
+		logStatus("No tunnel server configured -- techniques that need one will be skipped.")
+		logStatus("Tip: `nowifi server create` sets up a tunnel server.")
 	}
 
 	var results []Result
-	for _, t := range orderedTechniqueRunnersFor(config) {
-		tName := t.runName // capture for panic recovery
-		logStatus("Trying: %s...", tName)
-		r := func() (result Result) {
-			defer func() {
-				if rec := recover(); rec != nil {
-					result = Result{Success: false, Details: fmt.Sprintf("panic in %s: %v", tName, rec)}
-				}
-			}()
-			return t.run(probes, config, plat)
-		}()
-
-		r = finalizeSuccessfulTunnelResult(config.Interface, r)
-
+	record := func(r Result) {
 		results = append(results, r)
+		if config.OnResult != nil {
+			config.OnResult(r)
+		}
+	}
+	runners := orderedTechniqueRunnersFor(config)
+	for i, t := range runners {
+		if ctx.Err() != nil {
+			break
+		}
+		if AffectsOthers(t.method) && !config.AllowAffectsOthers {
+			record(Result{Method: t.method, Details: "Skipped: affects other devices or the network operator (enable with --allow-affects-others)"})
+			continue
+		}
+		if config.OnStart != nil {
+			config.OnStart(t.runName, i+1, len(runners))
+		}
+		logStatus("Trying: %s...", t.runName)
+		r, interrupted := runCancellable(ctx, t, probes, config, guarded)
+		if interrupted {
+			r.undo()
+			break
+		}
+
+		r = acceptResult(config, r)
+		if ctx.Err() != nil {
+			stopTunnel(r)
+			r.undo()
+			if config.State != nil {
+				_ = config.State.ReleaseProxy()
+			}
+			break
+		}
+
+		record(r)
 		if r.Success {
 			logStatus("SUCCESS: %s", t.runName)
 			return results
+		}
+		if r.Finding {
+			logStatus("Finding: %s", t.runName)
+			continue
 		}
 		logStatus("Failed: %s", t.runName)
 	}
@@ -308,6 +352,7 @@ func RunBypasses(probes *ProbeResults, config *Config, plat PlatformOps) []Resul
 }
 
 type techniqueRunner struct {
+	method  Method
 	runName string
 	run     func(*ProbeResults, *Config, PlatformOps) Result
 }
@@ -316,6 +361,7 @@ func missingTechniqueRunner(info techniques.BypassTechniqueInfo) techniqueRunner
 	method := Method(info.ID)
 	details := fmt.Sprintf("internal error: missing runner for technique %s", info.ID)
 	return techniqueRunner{
+		method:  method,
 		runName: info.Name,
 		run: func(_ *ProbeResults, _ *Config, _ PlatformOps) Result {
 			return Result{
@@ -521,6 +567,7 @@ func orderedTechniqueRunnersFor(config *Config) []techniqueRunner {
 		if runner.runName == "" {
 			runner.runName = info.Name
 		}
+		runner.method = Method(info.ID)
 		runnerByID[info.ID] = runner
 	}
 
@@ -594,11 +641,15 @@ func setSystemSOCKSProxy(iface string, port int) error {
 }
 
 func finalizeSuccessfulTunnelResult(iface string, result Result) Result {
-	if !result.Success || result.Tunnel == nil || !result.Tunnel.Active || result.Tunnel.LocalPort <= 0 {
+	return finalizeWithProxy(result, func(port int) error { return setSystemSOCKSProxy(iface, port) })
+}
+
+func finalizeWithProxy(result Result, setProxy func(port int) error) Result {
+	if !result.Success || SOCKSPort(result) == 0 {
 		return result
 	}
 
-	if err := setSystemSOCKSProxy(iface, result.Tunnel.LocalPort); err != nil {
+	if err := setProxy(result.Tunnel.LocalPort); err != nil {
 		port := result.Tunnel.LocalPort
 		result.Tunnel.Stop()
 		result.Tunnel = nil

@@ -145,38 +145,73 @@ var tunnelCandidatePorts = []int{
 // In stealth mode, probes are run sequentially with randomized jitter between them.
 // In fast mode, probes run with minimal delay.
 func ProbeAll(iface string, stealth bool, tunnelServerIP string) *ProbeResults {
+	return ProbeAllWithProgress(context.Background(), iface, stealth, tunnelServerIP, nil)
+}
+
+// ProgressFunc is called before each probe (done=false) and after it
+// (done=true, with open reporting the result).
+type ProgressFunc func(name string, done, open bool)
+
+// ProbeAllWithProgress is ProbeAll with live progress and cancellation
+// between probes.
+func ProbeAllWithProgress(ctx context.Context, iface string, stealth bool, tunnelServerIP string, progress ProgressFunc) *ProbeResults {
 	results := &ProbeResults{
 		QUIC: PortProbeResult{Port: 443, Protocol: "udp", Service: "QUIC/HTTP3"},
 		NTP:  PortProbeResult{Port: 123, Protocol: "udp", Service: "NTP"},
 		DoH:  PortProbeResult{Port: 443, Protocol: "doh", Service: "DNS-over-HTTPS"},
 	}
+	report := func(name string, done, open bool) {
+		if progress != nil {
+			progress(name, done, open)
+		}
+	}
+	steps := []struct {
+		name     string
+		run      func() bool
+		min, max int
+	}{
+		{"DNS", func() bool { results.DNS = ProbeDNS(stealth); return results.DNS.IsOpen }, 300, 800},
+		{"ICMP", func() bool { results.ICMP = ProbeICMP(stealth); return results.ICMP.IsOpen }, 300, 800},
+		{"IPv6", func() bool { results.IPv6 = ProbeIPv6(iface); return results.IPv6.IsOpen }, 200, 500},
+		{"HTTPS", func() bool {
+			results.Cloudflare = ProbeHTTPS("https://1.1.1.1", "Cloudflare")
+			return results.Cloudflare.IsOpen
+		}, 200, 500},
+		{"Whitelists", func() bool {
+			results.Whitelists = ProbeWhitelists(stealth)
+			for _, w := range results.Whitelists {
+				if w.IsOpen {
+					return true
+				}
+			}
+			return false
+		}, 300, 800},
+		{"Ports", func() bool {
+			results.OpenPorts = ProbePorts("1.1.1.1", stealth)
+			for _, p := range results.OpenPorts {
+				if p.IsOpen {
+					return true
+				}
+			}
+			return false
+		}, 0, 0},
+		{"QUIC", func() bool { results.QUIC = ProbeQUIC("1.1.1.1", stealth); return results.QUIC.IsOpen }, 100, 300},
+		{"NTP", func() bool { results.NTP = ProbeNTP(stealth); return results.NTP.IsOpen }, 100, 300},
+		{"DoH", func() bool { results.DoH = ProbeDoH(stealth); return results.DoH.IsOpen }, 0, 0},
+	}
+	for _, st := range steps {
+		if ctx.Err() != nil {
+			return results
+		}
+		report(st.name, false, false)
+		open := st.run()
+		report(st.name, true, open)
+		if st.max > 0 && ctx.Err() == nil {
+			stealthSleep(stealth, st.min, st.max)
+		}
+	}
 
-	results.DNS = ProbeDNS(stealth)
-	stealthSleep(stealth, 300, 800)
-
-	results.ICMP = ProbeICMP(stealth)
-	stealthSleep(stealth, 300, 800)
-
-	results.IPv6 = ProbeIPv6(iface)
-	stealthSleep(stealth, 200, 500)
-
-	results.Cloudflare = ProbeHTTPS("https://1.1.1.1", "Cloudflare")
-	stealthSleep(stealth, 200, 500)
-
-	results.Whitelists = ProbeWhitelists(stealth)
-	stealthSleep(stealth, 300, 800)
-
-	results.OpenPorts = ProbePorts("1.1.1.1", stealth)
-
-	results.QUIC = ProbeQUIC("1.1.1.1", stealth)
-	stealthSleep(stealth, 100, 300)
-
-	results.NTP = ProbeNTP(stealth)
-	stealthSleep(stealth, 100, 300)
-
-	results.DoH = ProbeDoH(stealth)
-
-	if tunnelServerIP != "" {
+	if tunnelServerIP != "" && ctx.Err() == nil {
 		stealthSleep(stealth, 300, 800)
 		results.TunnelServerPorts = ProbeTunnelServer(tunnelServerIP, stealth)
 	}

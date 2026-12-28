@@ -9,8 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
-	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -100,19 +98,20 @@ func getWifiInfoSystemProfiler() *WifiInfo {
 			if cn == nil {
 				continue
 			}
-			ssid := cn.Name
-			if ssid == "" || ssid == "<redacted>" {
+			ssid, bssid, hint := cn.Name, cn.BSSID, ""
+			if ssid == "" || ssid == RedactedSSID {
 				// macOS Sequoia+ redacts SSID without Location Services.
-				// Try DNS search domain as a hint.
-				if hint := ssidFromDNSSearchDomain(); hint != "" {
-					ssid = hint + " (from DNS)"
-				} else {
-					ssid = "<redacted by macOS — enable Location Services in System Settings → Privacy & Security → Location Services for Terminal/iTerm>"
-				}
+				// Keep any DNS search domain guess apart from the SSID.
+				ssid = RedactedSSID
+				hint = ssidFromDNSSearchDomain()
+			}
+			if bssid == RedactedSSID {
+				bssid = ""
 			}
 			return &WifiInfo{
+				NameHint: hint,
 				SSID:     ssid,
-				BSSID:    cn.BSSID,
+				BSSID:    bssid,
 				Channel:  fmt.Sprint(cn.Channel),
 				Security: cn.Security,
 				RSSI:     parseRSSI(cn.SignalNoise),
@@ -221,7 +220,7 @@ func getWifiInfoIfconfig(iface string) *WifiInfo {
 	isActive := strings.Contains(s, "status: active")
 	if hasIP && isActive {
 		return &WifiInfo{
-			SSID:     "<redacted>",
+			SSID:     RedactedSSID,
 			Security: "unknown",
 			RSSI:     -99,
 		}
@@ -596,140 +595,6 @@ func ConnectWifi(iface string) error {
 	return nil
 }
 
-// ---------------------------------------------------------------------------
-// Post-bypass traffic stealth — anti-tethering detection
-// ---------------------------------------------------------------------------
-
-// EnableStealth applies traffic normalization to avoid portal detection.
-// It adjusts TTL and enables PF rules that normalize outbound traffic.
-// Returns a StealthState for later restoration via DisableStealth.
-func EnableStealth(iface string) (*StealthState, error) {
-	if _, err := ValidateInterface(iface); err != nil {
-		return nil, fmt.Errorf("stealth: %w", err)
-	}
-
-	state := &StealthState{}
-
-	// 1. Save and set TTL.
-	// Default macOS TTL is 64. Set to 65 so after one hop it appears as 64
-	// (indistinguishable from a directly-connected device).
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	out, err := exec.CommandContext(ctx, "sysctl", "-n", "net.inet.ip.ttl").Output()
-	if err == nil {
-		if ttl, parseErr := strconv.Atoi(strings.TrimSpace(string(out))); parseErr == nil {
-			state.OriginalTTL = ttl
-		} else {
-			state.OriginalTTL = 64
-		}
-	} else {
-		state.OriginalTTL = 64
-	}
-
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel2()
-	if err := exec.CommandContext(ctx2, "sysctl", "-w", "net.inet.ip.ttl=65").Run(); err != nil {
-		return state, fmt.Errorf("failed to set TTL: %w", err)
-	}
-
-	out6, err := exec.CommandContext(ctx, "sysctl", "-n", "net.inet6.ip6.hlim").Output()
-	if err == nil {
-		if hlim, parseErr := strconv.Atoi(strings.TrimSpace(string(out6))); parseErr == nil {
-			state.OriginalIPv6HopLimit = hlim
-		} else {
-			state.OriginalIPv6HopLimit = 64
-		}
-	} else {
-		state.OriginalIPv6HopLimit = 64
-	}
-
-	// 2. Enable PF rules for traffic normalization.
-	// Scrub normalizes fragmented packets and randomizes IP ID,
-	// preventing OS fingerprinting via IP ID sequencing.
-	pfRules := fmt.Sprintf("scrub out on %s all random-id min-ttl 64 max-mss 1460\n", iface)
-
-	pfFile, err := os.CreateTemp("", "nowifi-stealth-*.conf")
-	if err != nil {
-		return state, fmt.Errorf("failed to create PF rules file: %w", err)
-	}
-	pfPath := pfFile.Name()
-	defer os.Remove(pfPath)
-	if _, err := pfFile.WriteString(pfRules); err != nil {
-		_ = pfFile.Close()
-		return state, fmt.Errorf("failed to write PF rules: %w", err)
-	}
-	if err := pfFile.Close(); err != nil {
-		return state, fmt.Errorf("failed to close PF rules file: %w", err)
-	}
-
-	// Check if PF is currently enabled.
-	ctx3, cancel3 := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel3()
-	pfStatus, _ := exec.CommandContext(ctx3, "pfctl", "-s", "info").Output()
-	state.PFWasEnabled = strings.Contains(string(pfStatus), "Status: Enabled")
-
-	// Load the anchor.
-	ctx4, cancel4 := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel4()
-	if err := exec.CommandContext(ctx4, "pfctl", "-a", "nowifi-stealth", "-f", pfPath).Run(); err != nil {
-		return state, fmt.Errorf("failed to load PF rules: %w", err)
-	}
-	state.PFRulesAdded = true
-
-	// Enable PF if it wasn't already.
-	if !state.PFWasEnabled {
-		ctx5, cancel5 := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel5()
-		_ = exec.CommandContext(ctx5, "pfctl", "-e").Run()
-	}
-
-	// 3. Set IPv6 hop limit to match (prevents IPv6 TTL leak).
-	ctx6, cancel6 := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel6()
-	_ = exec.CommandContext(ctx6, "sysctl", "-w", "net.inet6.ip6.hlim=65").Run()
-
-	return state, nil
-}
-
-// DisableStealth restores original TTL and removes PF stealth rules.
-func DisableStealth(state *StealthState) {
-	if state == nil {
-		return
-	}
-
-	// Restore original TTL.
-	if state.OriginalTTL > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = exec.CommandContext(ctx, "sysctl", "-w",
-			fmt.Sprintf("net.inet.ip.ttl=%d", state.OriginalTTL)).Run()
-	}
-
-	// Restore IPv6 hop limit.
-	ipv6HopLimit := state.OriginalIPv6HopLimit
-	if ipv6HopLimit <= 0 {
-		ipv6HopLimit = 64
-	}
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel2()
-	_ = exec.CommandContext(ctx2, "sysctl", "-w", fmt.Sprintf("net.inet6.ip6.hlim=%d", ipv6HopLimit)).Run()
-
-	// Remove PF anchor.
-	if state.PFRulesAdded {
-		ctx3, cancel3 := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel3()
-		_ = exec.CommandContext(ctx3, "pfctl", "-a", "nowifi-stealth", "-F", "all").Run()
-
-		// Disable PF if we enabled it.
-		if !state.PFWasEnabled {
-			ctx4, cancel4 := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel4()
-			_ = exec.CommandContext(ctx4, "pfctl", "-d").Run()
-		}
-	}
-}
-
 // GetCAPPORTURL returns the RFC 8908 captive-portal API URL advertised
 // by DHCP option 114 (RFC 7710). Empty string if the network does not
 // advertise CAPPORT.
@@ -864,45 +729,4 @@ func parseClasslessStaticRoutes(out string) []DHCPRoute {
 		}
 	}
 	return routes
-}
-
-// AddRoute installs an IPv4 route on macOS via `route add -net CIDR GW`.
-// Idempotent: "route already in table" is not treated as error.
-func AddRoute(cidr, gateway string) error {
-	if _, _, err := net.ParseCIDR(cidr); err != nil {
-		return fmt.Errorf("add route: invalid cidr %q: %w", cidr, err)
-	}
-	if net.ParseIP(gateway) == nil {
-		return fmt.Errorf("add route: invalid gateway %q", gateway)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "route", "-n", "add", "-net", cidr, gateway).CombinedOutput()
-	if err != nil {
-		msg := string(out)
-		if strings.Contains(msg, "File exists") || strings.Contains(msg, "already in table") {
-			return nil
-		}
-		return fmt.Errorf("route add: %w: %s", err, msg)
-	}
-	return nil
-}
-
-// DeleteRoute removes an IPv4 route previously added via AddRoute.
-// Missing route is not treated as error.
-func DeleteRoute(cidr string) error {
-	if _, _, err := net.ParseCIDR(cidr); err != nil {
-		return fmt.Errorf("delete route: invalid cidr %q: %w", cidr, err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "route", "-n", "delete", "-net", cidr).CombinedOutput()
-	if err != nil {
-		msg := string(out)
-		if strings.Contains(msg, "not in table") {
-			return nil
-		}
-		return fmt.Errorf("route delete: %w: %s", err, msg)
-	}
-	return nil
 }

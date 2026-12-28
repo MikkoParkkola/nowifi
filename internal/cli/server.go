@@ -6,12 +6,12 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 
-	"github.com/MikkoParkkola/nowifi/internal/crack"
 	"github.com/MikkoParkkola/nowifi/internal/server"
 	"github.com/MikkoParkkola/nowifi/internal/server/udpws"
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
@@ -38,14 +38,19 @@ var (
 
 var serverCreateCmd = &cobra.Command{
 	Use:   "create",
-	Short: "Create a tunnel server (CF Worker, VPS, or libp2p peer)",
-	Long: `Create a tunnel server (CF Worker, VPS, or libp2p P2P peer).
+	Short: "Create a tunnel server (CF Worker, Quick Tunnel, Codespace, or VPS)",
+	Long: `Create a tunnel server.
+
+Cloudflare Worker, Codespace, and VPS addresses are saved to your
+configuration for reuse and removed again when you destroy the server.
+A VPS keeps running and billing until you destroy it with
+"nowifi server destroy". Its chisel services stop after --ttl hours.
 
 Examples:
   nowifi server create                                  # Free CF Worker
-  nowifi server create -p digitalocean -t do_xxx        # DO droplet
-  nowifi server create -p hetzner -t htz_xxx --ttl 6    # Hetzner, 6h TTL
-  nowifi server create -p libp2p                        # P2P peer (prints pairing code)`,
+  nowifi server create -p digitalocean --token do_xxx   # DO droplet
+  nowifi server create -p hetzner --token htz_xxx --ttl 6 # Hetzner, 6h lifetime
+  nowifi server create -p cloudflare-quick --target http://localhost:8080`,
 	Run: runServerCreate,
 }
 
@@ -81,7 +86,7 @@ var serverDestroyCmd = &cobra.Command{
 	Long: `Destroy a tunnel server.
 
 Examples:
-  nowifi server destroy 12345678          # Destroy specific server
+  nowifi server destroy 12345678 --token do_xxx # Destroy a VPS
   nowifi server destroy nowifi-proxy      # Destroy CF Worker
   nowifi server destroy --all             # Destroy everything`,
 	Run: runServerDestroy,
@@ -104,10 +109,10 @@ Quick Tunnel WebSocket endpoint opened by 'nowifi server create --udp'.
 
 Examples:
   # Peer connects WireGuard via the Quick Tunnel (printed by server create):
-  nowifi server client --url wss://shiny-river-42.trycloudflare.com --udp-local 127.0.0.1:51820
+  NOWIFI_UDP_TOKEN=... nowifi server client --url wss://shiny-river-42.trycloudflare.com --udp-local 127.0.0.1:51820
 
   # Custom local bind (e.g. to avoid conflicts):
-  nowifi server client --url wss://... --udp-local 0.0.0.0:5182`,
+  NOWIFI_UDP_TOKEN=... nowifi server client --url wss://... --udp-local 127.0.0.1:5182`,
 	Run: runServerClient,
 }
 
@@ -120,49 +125,35 @@ var serverInfoCmd = &cobra.Command{
 	Run:   runServerInfo,
 }
 
-var localCrackingTechniqueNames = []string{
-	"PMKID capture",
-	"WPS Pixie-Dust",
-	"WPA handshake capture",
-	"WPS PIN brute force",
-	"Smart common passwords",
-	"Smart numeric masks",
-	"Smart word+number rules",
-	"Online brute force",
-}
-
 func buildServerCommandLongDescription() string {
-	totalTechniqueCount := techniques.BypassTechniqueCount() + crack.UserVisibleTechniqueCount
 	return fmt.Sprintf(`Manage your tunnel server infrastructure.
 
-Three options for getting a tunnel endpoint:
+Options for getting a tunnel endpoint:
   A. Cloudflare Workers (FREE) — HTTPS proxy on CF edge, 100K req/day
-  B. Ephemeral VPS            — DigitalOcean ($0.007/hr) or Hetzner ($0.005/hr)
-  C. No server at all         — %d of %d techniques are local/serverless`,
+  B. VPS                      — DigitalOcean ($0.007/hr) or Hetzner ($0.005/hr)
+  C. Your own machine         — nowifi server listen
+  D. No server at all         — %d of %d portal techniques need no server`,
 		len(serverlessTechniqueNames()),
-		totalTechniqueCount,
+		techniques.BypassTechniqueCount(),
 	)
 }
 
 func buildServerInfoLongDescription() string {
-	totalTechniqueCount := techniques.BypassTechniqueCount() + crack.UserVisibleTechniqueCount
-	return fmt.Sprintf(`Show which techniques need a server and which don't.
+	return fmt.Sprintf(`Show which portal techniques need a server and which don't.
 
-%d of %d techniques work without any server infrastructure.
-The remaining %d portal bypass techniques need an external endpoint you control.
-WPA cracking techniques are all local.`,
+%d of %d portal techniques need no server infrastructure.
+The remaining %d need an external endpoint.`,
 		len(serverlessTechniqueNames()),
-		totalTechniqueCount,
+		techniques.BypassTechniqueCount(),
 		len(serverRequiredTechniqueNames()),
 	)
 }
 
 func serverlessTechniqueNames() []string {
-	names := make([]string, 0, len(techniques.ServerlessBypassTechniqueInfos())+len(localCrackingTechniqueNames))
+	names := make([]string, 0, len(techniques.ServerlessBypassTechniqueInfos()))
 	for _, info := range techniques.ServerlessBypassTechniqueInfos() {
 		names = append(names, info.Name)
 	}
-	names = append(names, localCrackingTechniqueNames...)
 	return names
 }
 
@@ -178,16 +169,18 @@ func init() {
 	// server create flags.
 	serverCreateCmd.Flags().StringVarP(&serverProvider, "provider", "p", "cloudflare",
 		"Infrastructure provider: cloudflare, cloudflare-quick, github-codespace, digitalocean, hetzner")
-	serverCreateCmd.Flags().StringVarP(&serverToken, "token", "t", "",
+	serverCreateCmd.Flags().StringVar(&serverToken, "token", "",
 		"API token for cloud provider")
 	serverCreateCmd.Flags().IntVar(&serverTTL, "ttl", 24,
-		"Auto-destroy after N hours (VPS only)")
-	serverCreateCmd.Flags().StringVar(&serverTarget, "target", "http://localhost:8080",
-		"Local service URL to expose (cloudflare-quick only)")
+		"Expected lifetime in hours; VPS chisel services stop then, but the VPS is not deleted")
+	serverCreateCmd.Flags().StringVar(&serverTarget, "target", "",
+		"Local service to expose (required for cloudflare-quick) or relay repo (github-codespace)")
 	serverCreateCmd.Flags().BoolVar(&serverUDP, "udp", false,
 		"Enable UDP-over-WebSocket mode (cloudflare-quick only); starts in-process udpws bridge")
 
 	// server destroy flags.
+	serverDestroyCmd.Flags().StringVar(&serverToken, "token", "",
+		"API token for cloud provider")
 	serverDestroyCmd.Flags().BoolVar(&serverDestroyAll, "all", false,
 		"Destroy all active servers")
 
@@ -211,6 +204,7 @@ func runServerCreate(cmd *cobra.Command, args []string) {
 	switch serverProvider {
 	case "github-codespace":
 		fmt.Println("\nnowifi — GitHub Codespace Relay")
+		fmt.Println("  Note: GitHub logs your account and source IP. This relay is not anonymous.")
 		fmt.Println()
 		p, ok := server.Get("github_codespace")
 		if !ok {
@@ -232,9 +226,18 @@ func runServerCreate(cmd *cobra.Command, args []string) {
 		}
 		fmt.Printf("  %s Codespace: %s\n", green("OK"), info.ServerID)
 		fmt.Printf("  URL: %s\n", info.URL)
+		fmt.Println("  Saved to your configuration as tunnel_server; later runs use it automatically.")
+		fmt.Printf("  %s The Codespace keeps running until you run: nowifi server destroy %s\n", yellow("NOTE"), info.ServerID)
 	case "cloudflare-quick":
 		fmt.Println("\nnowifi — Cloudflare Quick Tunnel")
+		if serverTarget == "" {
+			fmt.Printf("  %s Choose the local service to expose with --target.\n", red("ERROR"))
+			fmt.Println("  Example: nowifi server create -p cloudflare-quick --target http://localhost:8080")
+			fmt.Println("  UDP:     nowifi server create -p cloudflare-quick --udp --target udp://127.0.0.1:51820")
+			os.Exit(1)
+		}
 		fmt.Printf("  Target: %s\n", serverTarget)
+		fmt.Println("  Note: Cloudflare logs the source IP of this tunnel. It is not anonymous.")
 		if serverUDP {
 			fmt.Println("  Mode: UDP-over-WebSocket")
 		}
@@ -262,14 +265,14 @@ func runServerCreate(cmd *cobra.Command, args []string) {
 		fmt.Printf("  Tunnel name: %s\n", info.ServerID)
 		if info.Extra["udp_mode"] == "true" {
 			fmt.Printf("  UDP bridge: ws://%s/udp\n", info.Extra["udp_listen"])
-			fmt.Printf("  Client cmd: nowifi server client --url %s --udp-local 127.0.0.1:51820\n", info.URL)
+			fmt.Printf("  Client cmd: NOWIFI_UDP_TOKEN=%s nowifi server client --url %s --udp-local 127.0.0.1:51820\n", info.Extra["udp_token"], info.URL)
 		}
 		fmt.Println()
 		fmt.Println("  Press Ctrl-C to stop tunnel.")
 
 		// Block until SIGINT or SIGTERM.
 		sigCh := make(chan os.Signal, 1)
-		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 		<-sigCh
 
 		fmt.Println("\n  Stopping tunnel…")
@@ -286,9 +289,9 @@ func runServerCreate(cmd *cobra.Command, args []string) {
 			fmt.Println()
 			os.Exit(1)
 		}
-		fmt.Printf("  %s Worker deployed: %s\n", green("OK"), info.URL)
+		fmt.Printf("  %s Worker deployed: %s\n", green("OK"), server.RedactURLSecrets(info.URL))
 		fmt.Println("  Free tier: 100,000 requests/day")
-		fmt.Printf("  Use: sudo nowifi --cf-workers %s\n", info.URL)
+		fmt.Println("  Saved to your configuration; later runs use it automatically.")
 	case "digitalocean", "hetzner":
 		fmt.Printf("\nnowifi — Creating %s VPS\n\n", serverProvider)
 		info, err := server.CreateVPS(serverProvider, serverToken, serverTTL)
@@ -297,12 +300,15 @@ func runServerCreate(cmd *cobra.Command, args []string) {
 			fmt.Println()
 			os.Exit(1)
 		}
-		fmt.Printf("  %s Server created: %s\n", green("OK"), info.IP)
-		fmt.Printf("  Tunnel URL: %s\n", info.URL)
-		fmt.Printf("  TTL: %dh (auto-destroy)\n", serverTTL)
-		fmt.Printf("  Use: sudo nowifi -t %s\n", info.URL)
+		fmt.Printf("  %s Server created: %s (ID %s)\n", green("OK"), info.IP, info.ServerID)
+		fmt.Printf("  Tunnel URL: %s\n", server.RedactURLSecrets(info.URL))
+		fmt.Println("  Saved to your configuration with its credential; later runs use it automatically.")
+		if serverTTL > 0 {
+			fmt.Printf("  Lifetime: chisel services stop after %dh.\n", serverTTL)
+		}
+		fmt.Printf("  %s The VPS keeps running and billing until you run: nowifi server destroy %s --token <api-token>\n", yellow("NOTE"), info.ServerID)
 	default:
-		fmt.Printf("  Unknown provider %q. Available: %v\n", serverProvider, server.Names())
+		fmt.Printf("  Unknown provider %q. Available: cloudflare, cloudflare-quick, github-codespace, digitalocean, hetzner\n", serverProvider)
 		os.Exit(1)
 	}
 	fmt.Println()
@@ -314,6 +320,7 @@ func runServerList(cmd *cobra.Command, args []string) {
 
 	servers, err := server.ListServers()
 	if err != nil {
+		fail()
 		fmt.Printf("  %s %v\n", red("ERROR"), err)
 		fmt.Println()
 		return
@@ -326,8 +333,8 @@ func runServerList(cmd *cobra.Command, args []string) {
 		return
 	}
 
-	fmt.Printf("  %-20s  %-16s  %-20s  %-8s  %s\n",
-		bold("Provider"), bold("IP"), bold("URL"), bold("TTL"), bold("Created"))
+	fmt.Printf("  %-20s  %-16s  %-16s  %-20s  %-8s  %s\n",
+		bold("Provider"), bold("ID"), bold("IP"), bold("URL"), bold("TTL"), bold("Created"))
 	for _, s := range servers {
 		ip := s.IP
 		if ip == "" {
@@ -341,15 +348,15 @@ func runServerList(cmd *cobra.Command, args []string) {
 		if len(created) > 19 {
 			created = created[:19]
 		}
-		fmt.Printf("  %-20s  %-16s  %-20s  %-8s  %s\n",
-			s.Provider, ip, server.RedactURLSecrets(s.URL), ttl, dim(created))
+		fmt.Printf("  %-20s  %-16s  %-16s  %-20s  %-8s  %s\n",
+			s.Provider, s.ServerID, ip, server.RedactURLSecrets(s.URL), ttl, dim(created))
 	}
 
 	// Check for expired servers.
 	expired := server.CheckExpiredServers()
 	if len(expired) > 0 {
 		fmt.Println()
-		fmt.Printf("  %s %d server(s) past TTL — consider destroying them.\n",
+		fmt.Printf("  %s %d server(s) past their expected lifetime. They are not deleted automatically; run nowifi server destroy <id>.\n",
 			yellow("WARN"), len(expired))
 	}
 
@@ -365,8 +372,8 @@ func runServerRotateToken(cmd *cobra.Command, args []string) {
 		fmt.Println()
 		os.Exit(1)
 	}
-	fmt.Printf("  %s Worker token rotated: %s\n", green("OK"), info.URL)
-	fmt.Printf("  Use: sudo nowifi --cf-workers %s\n", info.URL)
+	fmt.Printf("  %s Worker token rotated: %s\n", green("OK"), server.RedactURLSecrets(info.URL))
+	fmt.Println("  Saved to your configuration.")
 	fmt.Println()
 }
 
@@ -389,6 +396,7 @@ func runServerDestroy(cmd *cobra.Command, args []string) {
 	if serverDestroyAll {
 		servers, err := server.ListServers()
 		if err != nil {
+			fail()
 			fmt.Printf("  %s %v\n", red("ERROR"), err)
 			fmt.Println()
 			return
@@ -400,6 +408,7 @@ func runServerDestroy(cmd *cobra.Command, args []string) {
 		}
 		for _, s := range servers {
 			if err := server.DestroyServer(&s, serverToken); err != nil {
+				fail()
 				fmt.Printf("  %s %s (%s): %v\n", red("FAIL"), s.ServerID, s.Provider, err)
 			} else {
 				fmt.Printf("  %s %s (%s) destroyed\n", green("OK"), s.ServerID, s.Provider)
@@ -421,6 +430,7 @@ func runServerDestroy(cmd *cobra.Command, args []string) {
 			os.Exit(1)
 		}
 		if err := server.DestroyServer(target, serverToken); err != nil {
+			fail()
 			fmt.Printf("  %s %v\n", red("ERROR"), err)
 		} else {
 			fmt.Printf("  %s %s (%s) destroyed\n", green("OK"), target.ServerID, target.Provider)
@@ -447,7 +457,8 @@ func runServerInfo(cmd *cobra.Command, args []string) {
 	}
 
 	fmt.Println()
-	fmt.Println("  Get a free server: nowifi server create")
+	fmt.Println("  Create a VPS:      nowifi server create -p digitalocean --token <api-token>")
+	fmt.Println("  Run your own:      nowifi server listen")
 	fmt.Println("  Or use your own:   sudo nowifi -t https://your-server.example.com")
 	fmt.Println()
 }
@@ -468,6 +479,21 @@ func runServerClient(cmd *cobra.Command, args []string) {
 		wsURL = "wss://" + wsURL
 	}
 
+	token := os.Getenv("NOWIFI_UDP_TOKEN")
+	if u, err := url.Parse(wsURL); err == nil {
+		q := u.Query()
+		if t := q.Get("nowifi_token"); t != "" {
+			token = t
+			q.Del("nowifi_token")
+			u.RawQuery = q.Encode()
+			wsURL = u.String()
+		}
+	}
+	if token == "" {
+		fmt.Printf("  %s Set NOWIFI_UDP_TOKEN to the credential printed by server create --udp.\n\n", red("ERROR"))
+		os.Exit(1)
+	}
+
 	// Append /udp path if not already present.
 	if !strings.HasSuffix(wsURL, "/udp") {
 		wsURL = strings.TrimRight(wsURL, "/") + "/udp"
@@ -480,6 +506,7 @@ func runServerClient(cmd *cobra.Command, args []string) {
 		UDPListenAddr: serverClientUDPLocal,
 		RemoteURL:     wsURL,
 		OriginURL:     wsURL,
+		Token:         token,
 	}
 
 	listenAddr, stop, err := cli.Start()
@@ -495,7 +522,7 @@ func runServerClient(cmd *cobra.Command, args []string) {
 
 	// Block until SIGINT/SIGTERM.
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	<-sigCh
 
 	fmt.Println("\n  Stopping UDP client.")

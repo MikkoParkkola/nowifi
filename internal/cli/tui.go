@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/progress"
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -121,11 +120,14 @@ type probeMsg struct {
 	open bool
 }
 
+type probeStartMsg struct{ name string }
+
 type bypassStartMsg struct{ technique string }
 
 type bypassResultMsg struct {
 	technique string
 	success   bool
+	finding   bool
 	detail    string
 }
 
@@ -136,7 +138,10 @@ type sessionTickMsg struct {
 
 type sessionDownMsg struct{}
 
-type stealthMsg struct{ ttl, pf bool }
+type sessionUpMsg struct {
+	method  string
+	details []string
+}
 
 type statusMsg struct{ text string }
 
@@ -173,21 +178,21 @@ type tuiModel struct {
 	// Bypass log
 	bypassLog       []tuiBypassEntry
 	activeTechnique string
+	scroll          int
 
 	// Session
-	connected    bool
-	uptime       time.Duration
-	renewals     int
-	stealthTTL   bool
-	stealthPF    bool
-	sessionPulse float64
+	connected bool
+	wasUp     bool
+	method    string
+	details   []string
+	uptime    time.Duration
+	renewals  int
 
 	// Status
 	statusText string
 
 	// Components
-	spinner  spinner.Model
-	progress progress.Model
+	spinner spinner.Model
 
 	// Control
 	quitting bool
@@ -196,6 +201,7 @@ type tuiModel struct {
 type tuiBypassEntry struct {
 	name    string
 	success bool
+	finding bool
 	detail  string
 }
 
@@ -212,16 +218,10 @@ func newTuiModel() tuiModel {
 	s := spinner.New(spinner.WithSpinner(brailleSpinner))
 	s.Style = lipgloss.NewStyle().Foreground(cYellow)
 
-	p := progress.New(
-		progress.WithScaledGradient("#00d4ff", "#00ff88"),
-		progress.WithoutPercentage(),
-	)
-
 	return tuiModel{
-		phase:    "boot",
-		probes:   make(map[string]string),
-		spinner:  s,
-		progress: p,
+		phase:   "boot",
+		probes:  make(map[string]string),
+		spinner: s,
 	}
 }
 
@@ -241,19 +241,6 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		// Resize progress bar to fit session panel.
-		barW := m.width - 12
-		if barW > 60 {
-			barW = 60
-		}
-		if barW < 20 {
-			barW = 20
-		}
-		m.progress = progress.New(
-			progress.WithScaledGradient("#00d4ff", "#00ff88"),
-			progress.WithoutPercentage(),
-			progress.WithWidth(barW),
-		)
 		return m, nil
 
 	case tea.KeyMsg:
@@ -261,6 +248,16 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+c", "q":
 			m.quitting = true
 			return m, tea.Quit
+		case "up", "k":
+			if m.scroll < len(m.bypassLog)-tuiLogLines {
+				m.scroll++
+			}
+			return m, nil
+		case "down", "j":
+			if m.scroll > 0 {
+				m.scroll--
+			}
+			return m, nil
 		}
 
 	// -- Audit messages --
@@ -291,6 +288,14 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rttMs = msg.rttMs
 		return m, nil
 
+	case probeStartMsg:
+		if !m.wasUp {
+			m.phase = "probe"
+		}
+		m.probes[msg.name] = "running"
+		m.probeRunning = msg.name
+		return m, nil
+
 	case probeMsg:
 		m.phase = "probe"
 		if msg.open {
@@ -314,29 +319,28 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.bypassLog = append(m.bypassLog, tuiBypassEntry{
 			name:    msg.technique,
 			success: msg.success,
+			finding: msg.finding,
 			detail:  msg.detail,
 		})
 		return m, nil
 
-	case sessionTickMsg:
+	case sessionUpMsg:
 		m.phase = "session"
 		m.connected = true
+		m.wasUp = true
+		m.method = msg.method
+		m.details = msg.details
+		m.uptime = 0
+		return m, nil
+
+	case sessionTickMsg:
+		m.phase = "session"
 		m.uptime = msg.uptime
 		m.renewals = msg.renewals
-		// Pulse the progress bar based on uptime.
-		secs := msg.uptime.Seconds()
-		// Cycle every 60 seconds for a breathing effect.
-		pulse := (secs - float64(int(secs/60)*60)) / 60.0
-		m.sessionPulse = pulse
 		return m, nil
 
 	case sessionDownMsg:
 		m.connected = false
-		return m, nil
-
-	case stealthMsg:
-		m.stealthTTL = msg.ttl
-		m.stealthPF = msg.pf
 		return m, nil
 
 	case statusMsg:
@@ -345,7 +349,8 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case doneMsg:
 		m.phase = "done"
-		return m, nil
+		m.quitting = true
+		return m, tea.Quit
 
 	// Spinner tick
 	case spinner.TickMsg:
@@ -477,7 +482,7 @@ func (m tuiModel) viewSystem(w int) string {
 	if m.portalType == "" {
 		portalLine = indicatorDot(false) + " Portal " + dimStyle.Render("detecting...")
 	} else if !m.isCaptive {
-		portalLine = indicatorDot(true) + " Portal " + okStyle.Render("none (open)")
+		portalLine = indicatorDot(true) + " Portal " + okStyle.Render("none detected")
 	} else {
 		portalLine = indicatorDot(true) + " Portal " + warnStyle.Render(m.portalType)
 		if m.vendor != "" {
@@ -584,171 +589,111 @@ func (m tuiModel) viewProbes(w int) string {
 // BYPASS panel
 // ---------------------------------------------------------------------------
 
+const tuiLogLines = 6
+
+func clip(s string, n int) string {
+	r := []rune(s)
+	if n < 4 || len(r) <= n {
+		return s
+	}
+	return string(r[:n-3]) + "..."
+}
+
 func (m tuiModel) viewBypass(w int) string {
 	title := headerStyle.Render("BYPASS")
-
-	var lines []string
-
-	// Show the last entries from the log.
-	maxShow := 6
-	start := 0
-	if len(m.bypassLog) > maxShow {
-		start = len(m.bypassLog) - maxShow
+	if len(m.bypassLog) > tuiLogLines {
+		title += dimStyle.Render(fmt.Sprintf("  %d results, up/down to scroll", len(m.bypassLog)))
 	}
 
-	for i := start; i < len(m.bypassLog); i++ {
+	var lines []string
+	end := len(m.bypassLog) - m.scroll
+	start := end - tuiLogLines
+	if start < 0 {
+		start = 0
+	}
+	for i := start; i < end; i++ {
 		e := m.bypassLog[i]
 		var line string
-		if e.success {
+		switch {
+		case e.success:
 			line = okStyle.Render("\u2713") + " " + okStyle.Render(e.name)
-		} else {
+		case e.finding:
+			line = warnStyle.Render("!") + " " + warnStyle.Render(e.name)
+		default:
 			line = failStyle.Render("\u2717") + " " + valStyle.Render(e.name)
 		}
 		if e.detail != "" {
-			detail := e.detail
-			if len(detail) > 50 {
-				detail = detail[:47] + "..."
-			}
-			line += dimStyle.Render(" -- " + detail)
+			line += dimStyle.Render(" -- " + clip(e.detail, w-len(e.name)-8))
 		}
 		lines = append(lines, line)
 	}
 
-	// Active technique with spinner.
 	if m.activeTechnique != "" {
-		active := m.spinner.View() + " " +
-			warnStyle.Render(m.activeTechnique) +
-			dimStyle.Render("...")
-		lines = append(lines, active)
+		lines = append(lines, m.spinner.View()+" "+warnStyle.Render(m.activeTechnique)+dimStyle.Render("..."))
 	}
 
-	// Empty state.
 	if len(lines) == 0 {
-		lines = append(lines, dimStyle.Render("waiting for probe results..."))
+		if m.probeRunning != "" {
+			lines = append(lines, m.spinner.View()+" "+dimStyle.Render("probing "+m.probeRunning+"..."))
+		} else {
+			lines = append(lines, dimStyle.Render("waiting for probe results..."))
+		}
 	}
-
-	// Pad to minimum height for visual stability.
 	for len(lines) < 3 {
 		lines = append(lines, "")
 	}
 
-	content := lipgloss.JoinVertical(lipgloss.Left,
-		append([]string{title}, lines...)...,
-	)
-
+	content := lipgloss.JoinVertical(lipgloss.Left, append([]string{title}, lines...)...)
 	style := panelStyle
 	if m.activeTechnique != "" {
-		style = activePanelStyle // Glowing double border during bypass.
+		style = activePanelStyle
 	}
-
-	return style.
-		Width(w).
-		Render(content)
+	return style.Width(w).Render(content)
 }
-
-// ---------------------------------------------------------------------------
-// SESSION panel
-// ---------------------------------------------------------------------------
 
 func (m tuiModel) viewSession(w int) string {
 	title := headerStyle.Render("SESSION")
 
-	// Session status badge.
 	var statusBadge string
-	if m.connected {
-		statusBadge = okStyle.Render("\u25C9 CONNECTED")
-	} else if m.uptime > 0 {
+	switch {
+	case m.connected:
+		statusBadge = okStyle.Render("\u25C9 CONNECTED") + dimStyle.Render("  traffic verified")
+	case m.wasUp:
 		statusBadge = warnStyle.Render("\u25C9 RECONNECTING")
-	} else {
-		statusBadge = dimStyle.Render("\u25CB waiting...")
+	default:
+		statusBadge = dimStyle.Render("\u25CB not connected")
 	}
-
-	// Uptime.
-	uptimeStr := ""
 	if m.uptime > 0 {
-		uptimeStr = "  " + boldValStyle.Render(formatUptime(m.uptime))
+		statusBadge += "  " + boldValStyle.Render(formatUptime(m.uptime))
 	}
-
-	// Renewals.
-	renewStr := ""
 	if m.renewals > 0 {
-		renewStr = "  " + dimStyle.Render(fmt.Sprintf("(%d renewals)", m.renewals))
+		statusBadge += "  " + dimStyle.Render(fmt.Sprintf("(%d reconnections)", m.renewals))
 	}
 
-	statusLine := statusBadge + uptimeStr + renewStr
-
-	// Progress bar for session duration.
-	var barLine string
+	lines := []string{title, statusBadge}
+	if m.method != "" {
+		lines = append(lines, dimStyle.Render("Using: ")+valStyle.Render(m.method))
+	}
 	if m.connected {
-		barLine = m.progress.ViewAs(m.sessionPulse)
-	} else if m.uptime > 0 {
-		barLine = m.progress.ViewAs(0.5)
-	} else {
-		barLine = m.progress.ViewAs(0.0)
-	}
-
-	// Stealth indicators.
-	var stealthLine string
-	if m.stealthTTL || m.stealthPF {
-		stealthParts := []string{dimStyle.Render("Stealth:")}
-		if m.stealthTTL {
-			stealthParts = append(stealthParts, "TTL "+okStyle.Render("\u2713"))
-		} else {
-			stealthParts = append(stealthParts, "TTL "+dimStyle.Render("-"))
-		}
-		if m.stealthPF {
-			stealthParts = append(stealthParts, "PF "+okStyle.Render("\u2713"))
-		} else {
-			stealthParts = append(stealthParts, "PF "+dimStyle.Render("-"))
-		}
-		stealthLine = strings.Join(stealthParts, "  ")
-	}
-
-	// Active bypass technique label.
-	var bypassLabel string
-	for i := len(m.bypassLog) - 1; i >= 0; i-- {
-		if m.bypassLog[i].success {
-			bypassLabel = dimStyle.Render("Bypass: ") +
-				valStyle.Render(m.bypassLog[i].name)
-			break
+		for _, d := range m.details {
+			lines = append(lines, valStyle.Render(d))
 		}
 	}
-
-	// Second line: progress bar + stealth + bypass technique.
-	secondLine := barLine
-	if stealthLine != "" {
-		secondLine += "  " + stealthLine
-	}
-	if bypassLabel != "" {
-		secondLine += "  " + bypassLabel
-	}
-
-	content := lipgloss.JoinVertical(lipgloss.Left,
-		title,
-		statusLine,
-		secondLine,
-	)
-
 	style := panelStyle
 	if m.connected {
-		style = successPanelStyle // Green double border when connected.
+		style = successPanelStyle
 	}
-
-	return style.
-		Width(w).
-		Render(content)
+	return style.Width(w).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
 }
 
-// ---------------------------------------------------------------------------
-// Footer
-// ---------------------------------------------------------------------------
-
 func (m tuiModel) viewFooter(w int) string {
-	status := m.statusText
-	if status == "" {
-		status = "Ctrl+C to disconnect  \u00B7  All changes restored on exit"
+	keys := "q or Ctrl+C to stop  \u00B7  network changes are restored on exit"
+	if m.statusText == "" {
+		return footerStyle.Width(w + 4).Render(keys)
 	}
-	return footerStyle.Width(w + 4).Render(status)
+	return lipgloss.JoinVertical(lipgloss.Left,
+		footerStyle.Width(w+4).Render(clip(m.statusText, w)),
+		footerStyle.Width(w+4).Render(keys))
 }
 
 // ---------------------------------------------------------------------------

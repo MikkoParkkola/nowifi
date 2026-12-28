@@ -8,7 +8,6 @@ package platform
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"regexp"
@@ -211,7 +210,7 @@ func getWifiInfoIPAddr(iface string) *WifiInfo {
 	isUp := strings.Contains(out, "state UP")
 	if hasIP && isUp {
 		return &WifiInfo{
-			SSID:     "<unknown>",
+			SSID:     UnknownSSID,
 			Security: "unknown",
 			RSSI:     -99,
 		}
@@ -442,17 +441,13 @@ func RenewDHCP(iface string) error {
 		}
 	}
 
-	// Try nmcli: deactivate and reactivate the active connection.
+	// Try nmcli: deactivate and reactivate the connection on this interface.
 	if hasCmd("nmcli") {
-		out, err := run(ctx, "nmcli", "-t", "-f", "NAME", "con", "show", "--active")
-		if err == nil {
-			lines := strings.Split(strings.TrimSpace(out), "\n")
-			if len(lines) > 0 && lines[0] != "" {
-				connName := lines[0]
-				_ = exec.CommandContext(ctx, "nmcli", "con", "down", connName).Run()
-				if err := exec.CommandContext(ctx, "nmcli", "con", "up", connName).Run(); err == nil {
-					return nil
-				}
+		out, err := run(ctx, "nmcli", "-g", "GENERAL.CON-UUID", "device", "show", iface)
+		if connID := strings.TrimSpace(out); err == nil && connID != "" {
+			_ = exec.CommandContext(ctx, "nmcli", "con", "down", "uuid", connID).Run()
+			if err := exec.CommandContext(ctx, "nmcli", "con", "up", "uuid", connID).Run(); err == nil {
+				return nil
 			}
 		}
 	}
@@ -492,43 +487,6 @@ func FlushDNS() error {
 
 	if !flushed {
 		return fmt.Errorf("no DNS cache flush tool found")
-	}
-	return nil
-}
-
-// SetSystemProxy configures a system-wide SOCKS proxy via environment variables.
-//
-// On Linux there is no universal system proxy command like macOS networksetup.
-// We set ALL_PROXY for the current process tree and also try GNOME gsettings.
-func SetSystemProxy(iface string, port int) error {
-	proxyURL := fmt.Sprintf("socks5://127.0.0.1:%d", port)
-	os.Setenv("ALL_PROXY", proxyURL)
-	os.Setenv("all_proxy", proxyURL)
-	os.Setenv("SOCKS_PROXY", proxyURL)
-
-	// Try GNOME gsettings if available.
-	if hasCmd("gsettings") {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-
-		_ = exec.CommandContext(ctx, "gsettings", "set", "org.gnome.system.proxy", "mode", "manual").Run()
-		_ = exec.CommandContext(ctx, "gsettings", "set", "org.gnome.system.proxy.socks", "host", "127.0.0.1").Run()
-		_ = exec.CommandContext(ctx, "gsettings", "set", "org.gnome.system.proxy.socks", "port", strconv.Itoa(port)).Run()
-	}
-	return nil
-}
-
-// ClearSystemProxy removes the system-wide SOCKS proxy.
-func ClearSystemProxy(iface string) error {
-	os.Unsetenv("ALL_PROXY")
-	os.Unsetenv("all_proxy")
-	os.Unsetenv("SOCKS_PROXY")
-
-	if hasCmd("gsettings") {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-
-		_ = exec.CommandContext(ctx, "gsettings", "set", "org.gnome.system.proxy", "mode", "none").Run()
 	}
 	return nil
 }
@@ -587,92 +545,6 @@ func ConnectWifi(iface string) error {
 	}
 
 	return fmt.Errorf("no tool available to connect %s", iface)
-}
-
-// ---------------------------------------------------------------------------
-// Post-bypass traffic stealth — anti-tethering detection
-// ---------------------------------------------------------------------------
-
-// EnableStealth applies traffic normalization to avoid portal detection on Linux.
-func EnableStealth(iface string) (*StealthState, error) {
-	if _, err := ValidateInterface(iface); err != nil {
-		return nil, fmt.Errorf("stealth: %w", err)
-	}
-
-	state := &StealthState{}
-
-	// 1. Save and set TTL.
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "sysctl", "-n", "net.ipv4.ip_default_ttl").Output()
-	if err == nil {
-		if ttl, parseErr := strconv.Atoi(strings.TrimSpace(string(out))); parseErr == nil {
-			state.OriginalTTL = ttl
-		} else {
-			state.OriginalTTL = 64
-		}
-	} else {
-		state.OriginalTTL = 64
-	}
-
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel2()
-	if err := exec.CommandContext(ctx2, "sysctl", "-w", "net.ipv4.ip_default_ttl=65").Run(); err != nil {
-		return state, fmt.Errorf("failed to set TTL: %w", err)
-	}
-
-	// 2. Add iptables rules for traffic normalization.
-	// Mangle table: set TTL to 64 on all outbound packets (normalizes tethered traffic).
-	rules := [][]string{
-		{"iptables", "-t", "mangle", "-A", "POSTROUTING", "-o", iface, "-j", "TTL", "--ttl-set", "64"},
-		{"ip6tables", "-t", "mangle", "-A", "POSTROUTING", "-o", iface, "-j", "HL", "--hl-set", "64"},
-	}
-	for _, rule := range rules {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_ = exec.CommandContext(ctx, rule[0], rule[1:]...).Run()
-		cancel()
-	}
-	state.PFRulesAdded = true // Reuse field name for iptables rules.
-
-	// 3. Set IPv6 hop limit.
-	ctx3, cancel3 := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel3()
-	_ = exec.CommandContext(ctx3, "sysctl", "-w", "net.ipv6.conf.all.hop_limit=65").Run()
-
-	return state, nil
-}
-
-// DisableStealth restores original TTL and removes iptables stealth rules on Linux.
-func DisableStealth(state *StealthState) {
-	if state == nil {
-		return
-	}
-
-	// Restore original TTL.
-	if state.OriginalTTL > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = exec.CommandContext(ctx, "sysctl", "-w",
-			fmt.Sprintf("net.ipv4.ip_default_ttl=%d", state.OriginalTTL)).Run()
-	}
-
-	// Restore IPv6 hop limit.
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel2()
-	_ = exec.CommandContext(ctx2, "sysctl", "-w", "net.ipv6.conf.all.hop_limit=64").Run()
-
-	// Remove iptables rules.
-	if state.PFRulesAdded {
-		rules := [][]string{
-			{"iptables", "-t", "mangle", "-D", "POSTROUTING", "-j", "TTL", "--ttl-set", "64"},
-			{"ip6tables", "-t", "mangle", "-D", "POSTROUTING", "-j", "HL", "--hl-set", "64"},
-		}
-		for _, rule := range rules {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_ = exec.CommandContext(ctx, rule[0], rule[1:]...).Run()
-			cancel()
-		}
-	}
 }
 
 // GetCAPPORTURL returns the RFC 8908 captive-portal API URL advertised
@@ -922,44 +794,4 @@ func parseDhclientHexRoutes(lease string) []DHCPRoute {
 		routes = append(routes, DHCPRoute{CIDR: cidr, Gateway: gateway})
 	}
 	return routes
-}
-
-// AddRoute installs an IPv4 route on Linux via `ip route add`. Idempotent.
-func AddRoute(cidr, gateway string) error {
-	if _, _, err := net.ParseCIDR(cidr); err != nil {
-		return fmt.Errorf("add route: invalid cidr %q: %w", cidr, err)
-	}
-	if net.ParseIP(gateway) == nil {
-		return fmt.Errorf("add route: invalid gateway %q", gateway)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ip", "route", "add", cidr, "via", gateway).CombinedOutput()
-	if err != nil {
-		msg := string(out)
-		if strings.Contains(msg, "File exists") || strings.Contains(msg, "already exists") {
-			return nil
-		}
-		return fmt.Errorf("ip route add: %w: %s", err, msg)
-	}
-	return nil
-}
-
-// DeleteRoute removes an IPv4 route previously added via AddRoute. Missing
-// route is not treated as error.
-func DeleteRoute(cidr string) error {
-	if _, _, err := net.ParseCIDR(cidr); err != nil {
-		return fmt.Errorf("delete route: invalid cidr %q: %w", cidr, err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ip", "route", "del", cidr).CombinedOutput()
-	if err != nil {
-		msg := string(out)
-		if strings.Contains(msg, "No such process") || strings.Contains(msg, "not found") {
-			return nil
-		}
-		return fmt.Errorf("ip route del: %w: %s", err, msg)
-	}
-	return nil
 }

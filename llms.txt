@@ -1,12 +1,12 @@
 # nowifi
 
 > One-command captive portal diagnostics and authorized bypass. 43 techniques.
-> Browser works immediately when a permitted bypass succeeds.
+> Asks before it acts and restores network state on exit.
 
 nowifi is a standalone CLI tool (NOT an MCP server) for authorized captive portal
 assessment, travel WiFi recovery, and WPA/WPA2 security testing. It detects
-captive portals, probes for weaknesses, tries 35 portal bypass techniques
-most-powerful-first, stops on the first success, and maintains the connection
+captive portals, asks for confirmation, probes for weaknesses, tries up to 35
+portal bypass techniques most-powerful-first, stops on the first success, and maintains the connection
 until Ctrl+C restores state. It also includes an ordered 8-technique WPA/WPA2
 cracking pipeline.
 
@@ -16,24 +16,26 @@ assessment, WPA PMKID cracking, WPS Pixie Dust, macOS Linux WiFi CLI.
 
 ## Install
 
+brew trust --tap MikkoParkkola/tap # Homebrew 6.0+
 brew install MikkoParkkola/tap/nowifi
 
 ## Usage
 
-sudo nowifi                        # Full bypass: detect, probe, bypass, maintain, restore
-sudo nowifi -p                     # Probe only (find leaks, no exploitation)
+nowifi setup                       # First-run wizard
+sudo nowifi                        # Check connection, confirm, bypass, maintain, restore
+nowifi -p                          # Same read-only check as diagnose
 sudo nowifi --fast                 # Skip stealth timing
 nowifi diagnose                    # Read-only security assessment
-nowifi diagnose -r json            # Assessment as JSON
-nowifi crack                       # WPA/WPA2 password cracking pipeline
+nowifi diagnose --json             # Assessment as JSON
+sudo nowifi crack --target SSID    # WPA/WPA2 password assessment of a named network
 nowifi scan                        # Scan nearby WiFi networks
-nowifi watch                       # Maintain access (auto-reconnect on session expiry)
+sudo nowifi watch                  # Maintain access (auto-reconnect on session expiry)
 nowifi score                       # Grade nearby networks A-F
-nowifi tools                       # Show installed/missing external tools
+nowifi tools                       # Show optional external tools
 nowifi tools -d                    # Auto-download missing tools
 nowifi server create               # Create tunnel server (CF Worker or VPS)
 nowifi doctor                      # System health check
-nowifi ui                          # Web dashboard
+nowifi ui                          # Read-only web dashboard
 sudo nowifi reset                  # Emergency network reset
 
 ## Techniques (43 total)
@@ -51,11 +53,11 @@ passwords, numeric mask, word+number rules, online brute force.
 ## Notes
 
 - Requires sudo for bypass/crack (network changes need root)
-- Ctrl+C always restores original network state
+- Ctrl+C restores the network changes nowifi made
 - NOT an MCP server -- standalone CLI only
 - For authorized security assessments only. Do not use on networks where you do not have permission.
 
 ## Detailed docs
 
-- Full README: https://github.com/MikkoParkkola/nowifi/blob/master/README.md
-- Agent setup: https://github.com/MikkoParkkola/nowifi/blob/master/AGENTS.md
+- Full README: https://github.com/MikkoParkkola/nowifi/blob/main/README.md
+- Agent setup: https://github.com/MikkoParkkola/nowifi/blob/main/AGENTS.md

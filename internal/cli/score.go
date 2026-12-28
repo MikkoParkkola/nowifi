@@ -6,6 +6,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -33,28 +34,52 @@ var (
 	scoreDeep   bool
 	scoreFormat string
 	scoreOutput string
+	scoreJSON   bool
+	scoreFast   bool
 )
 
 func init() {
 	scoreCmd.Flags().BoolVar(&scoreDeep, "deep", false, "Deep analysis of connected network (probes)")
 	scoreCmd.Flags().StringVarP(&scoreFormat, "format", "f", "terminal", "Output format: terminal, json, markdown")
+	scoreCmd.Flags().StringVarP(&scoreFormat, "report", "r", "terminal", "Alias for --format")
+	_ = scoreCmd.Flags().MarkHidden("report")
+	scoreCmd.Flags().BoolVar(&scoreFast, "fast", false, "Skip probe delays in --deep analysis")
 	scoreCmd.Flags().StringVarP(&scoreOutput, "output", "o", "", "Write report to file")
+	scoreCmd.Flags().BoolVar(&scoreJSON, "json", false, "Print the report as JSON")
 }
 
 func runScore(cmd *cobra.Command, args []string) {
 	iface := flagInterface
-	fmt.Printf("\n%s — WiFi Security Score\n\n", bold("nowifi"))
+	format := scoreFormat
+	if scoreJSON {
+		format = "json"
+	}
+	switch format {
+	case "terminal", "json", "markdown":
+	default:
+		failure(fmt.Sprintf("unknown format %q.", format), "Use --format terminal, json, or markdown.")
+		return
+	}
+	if scoreOutput != "" && format == "terminal" {
+		failure("--output needs a file format.", "Add --format markdown or --json.")
+		return
+	}
+	var progress io.Writer = os.Stdout
+	if format == "terminal" {
+		fmt.Printf("\n%s — WiFi Security Score\n\n", bold("nowifi"))
+	} else {
+		progress = os.Stderr
+	}
 
 	// Scan all nearby networks
-	fmt.Println("Scanning nearby networks...")
+	fmt.Fprintln(progress, "Scanning nearby networks...")
 	report, err := score.ScoreAll(iface)
 	if err != nil {
-		fmt.Printf("%s %v\n", red("Error:"), err)
-		hint("Make sure WiFi is enabled", "Try: sudo nowifi score")
+		failure(err.Error(), "Make sure Wi-Fi is enabled.", "Try: sudo nowifi score")
 		return
 	}
 
-	if len(report.Networks) == 0 {
+	if len(report.Networks) == 0 && format == "terminal" {
 		fmt.Println("No networks found.")
 		return
 	}
@@ -62,15 +87,15 @@ func runScore(cmd *cobra.Command, args []string) {
 	// Deep analysis of connected network
 	var connectedScore *score.NetworkScore
 	if scoreDeep {
-		fmt.Println("Running deep analysis on connected network...")
-		connectedScore, err = score.ScoreConnected(iface)
+		fmt.Fprintln(progress, "Running deep analysis on connected network...")
+		connectedScore, err = score.ScoreConnectedWith(iface, flagStealth && !scoreFast)
 		if err != nil {
-			fmt.Printf("%s Deep analysis failed: %v\n", yellow("Warning:"), err)
+			fmt.Fprintf(os.Stderr, "%s Deep analysis failed: %v\n", yellow("Warning:"), err)
 		}
 	}
 
 	// Output
-	switch scoreFormat {
+	switch format {
 	case "json":
 		out := map[string]interface{}{
 			"report":    report,
@@ -78,13 +103,13 @@ func runScore(cmd *cobra.Command, args []string) {
 		}
 		data, _ := json.MarshalIndent(out, "", "  ")
 		if err := writeOrPrint(string(data), scoreOutput); err != nil {
-			fmt.Printf("%s %v\n", red("Error:"), err)
+			failure(err.Error(), "Choose a writable --output path.")
 		}
 
 	case "markdown":
 		md := generateScoreMarkdown(report, connectedScore)
 		if err := writeOrPrint(md, scoreOutput); err != nil {
-			fmt.Printf("%s %v\n", red("Error:"), err)
+			failure(err.Error(), "Choose a writable --output path.")
 		}
 
 	default:
@@ -261,7 +286,7 @@ func writeOrPrint(content, path string) error {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			return fmt.Errorf("write report %s: %w", path, err)
 		}
-		fmt.Printf("Report written to %s\n", path)
+		fmt.Fprintf(os.Stderr, "Report written to %s\n", path)
 	} else {
 		fmt.Println(content)
 	}

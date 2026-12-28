@@ -48,9 +48,29 @@ jobs:
             --recursive
             ./
 
+  # macOS runtime tests gate every release.
+  macos-test:
+    name: macOS tests
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: go.sum
+      - name: Test
+        run: |
+          if make -n test-macos >/dev/null 2>&1; then make test-macos; else go test -short ./internal/platform ./internal/guard; fi
+
   build:
     name: Build ${{ matrix.target }}
-    needs: security-gate
+    needs: [security-gate, macos-test]
     timeout-minutes: 15
     # CGO_ENABLED=0 means pure-Go cross-compilation: any single host
     # can produce all four binaries. Pinning the whole matrix to

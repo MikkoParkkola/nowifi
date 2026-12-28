@@ -61,6 +61,7 @@ func StartWebTransportTunnel(serverURL string, localPort int, timeout time.Durat
 	if clientInsecureTLSForTest {
 		tlsConf.InsecureSkipVerify = true //nolint:gosec // test-only
 	}
+	applyPin(tlsConf, serverURL)
 
 	d := &webtransport.Dialer{
 		TLSClientConfig: tlsConf,
@@ -72,7 +73,7 @@ func StartWebTransportTunnel(serverURL string, localPort int, timeout time.Durat
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	resp, session, err := d.Dial(ctx, serverURL, nil)
+	resp, session, err := d.Dial(ctx, serverURL, authHeader(serverURL))
 	if err != nil {
 		return nil, fmt.Errorf("wt tunnel: dial %s: %w", serverURL, err)
 	}

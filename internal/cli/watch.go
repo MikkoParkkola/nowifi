@@ -7,21 +7,23 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/MikkoParkkola/nowifi/internal/bypass"
+	"github.com/MikkoParkkola/nowifi/internal/config"
 	"github.com/MikkoParkkola/nowifi/internal/detect"
 	"github.com/MikkoParkkola/nowifi/internal/failreport"
 	"github.com/MikkoParkkola/nowifi/internal/guard"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/portal"
+	"github.com/MikkoParkkola/nowifi/internal/server"
 	"github.com/spf13/cobra"
 )
 
 var (
-	watchInterval int
+	watchInterval  int
+	watchAutoLogin bool
+	watchYes       bool
 )
 
 var detectPortal = detect.DetectPortal
@@ -35,13 +37,18 @@ when kicked by the captive portal.
 Loop:
   1. Check internet (canary URL)
   2. If connected: sleep, repeat
-  3. If disconnected: rotate MAC, DHCP renew, try auto-login
-  4. Ctrl+C to stop (StateGuard restores original MAC)`,
+  3. If disconnected: rotate MAC and renew DHCP
+  4. If auto_login is enabled: try the portal's automatic login
+  5. Ctrl+C to stop and restore the original MAC address
+
+Enable automatic login with --auto-login or "nowifi config set auto_login true".`,
 	Run: runWatch,
 }
 
 func init() {
 	watchCmd.Flags().IntVar(&watchInterval, "interval", 60, "Check interval in seconds")
+	watchCmd.Flags().BoolVar(&watchAutoLogin, "auto-login", false, "Try the portal's automatic login after reconnecting")
+	watchCmd.Flags().BoolVarP(&watchYes, "yes", "y", false, "Confirm in advance that you are authorized")
 }
 
 func resolveWatchPortalURL(iface string) string {
@@ -58,123 +65,130 @@ func resolveWatchPortalURL(iface string) string {
 
 func runWatch(cmd *cobra.Command, args []string) {
 	iface := flagInterface
-
 	printBanner("Watch Mode")
 
-	if os.Geteuid() != 0 {
-		fmt.Println("  Warning: Running without sudo. MAC rotation will not work.")
-		fmt.Println("  For full capability: sudo nowifi watch")
-		fmt.Println()
-	}
-
-	// Create state guard to restore on exit.
-	g, err := guard.New(iface)
-	if err != nil {
-		fmt.Printf("  %s Cannot safely run watch mode: %v\n\n", red("ERROR"), err)
+	if watchInterval <= 0 {
+		failure("--interval must be a positive number of seconds.", "Try `sudo nowifi watch --interval 60`.")
 		return
 	}
-	defer g.Restore()
+	if os.Geteuid() != 0 {
+		failure("watch needs administrator rights to change the MAC address.", "Run `sudo nowifi watch`.")
+		return
+	}
+	autoLogin := watchAutoLogin
+	if !cmd.Flags().Changed("auto-login") {
+		if cfg, err := config.Load(); err == nil {
+			autoLogin = cfg.AutoLogin
+		}
+	}
+	if !watchYes && !confirm(os.Stdout, "  Watch changes your MAC address when the connection drops. Are you authorized on this network?") {
+		fmt.Println("  Cancelled. No changes were made.")
+		return
+	}
+	server.LogAuthorization("watch", iface)
 
-	// Handle Ctrl+C gracefully.
-	ctx, cancel := context.WithCancel(context.Background())
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		fmt.Printf("\n  %s Caught signal, restoring state...\n", yellow("STOP"))
-		cancel()
+	g, err := guard.New(iface)
+	if err != nil {
+		failure(fmt.Sprintf("could not record the current state of %s: %v", iface, err), "Check the interface name and pass it with --interface.")
+		return
+	}
+	if err := g.EnableJournal(guard.DefaultJournalPath(config.Dir())); err != nil {
+		failure(err.Error(), "Run `sudo nowifi reset`, then try again.")
+		return
+	}
+	ctx, stop := g.NotifyContext(context.Background())
+	defer stop()
+	defer func() {
+		fmt.Println("\n  Watch mode stopped.")
+		printRestoreReport(g.RestoreWithReport())
+		fmt.Println()
 	}()
 
 	interval := time.Duration(watchInterval) * time.Second
 	disconnectCount := 0
 
-	fmt.Printf("  Interface: %s\n", bold(iface))
-	fmt.Printf("  Interval:  %s\n", bold(fmt.Sprintf("%ds", watchInterval)))
+	fmt.Printf("  Interface:  %s\n", bold(iface))
+	fmt.Printf("  Interval:   %s\n", bold(fmt.Sprintf("%ds", watchInterval)))
+	if autoLogin {
+		fmt.Println("  Auto-login: on")
+	} else {
+		fmt.Println("  Auto-login: off (enable with --auto-login)")
+	}
 	fmt.Printf("  Press Ctrl+C to stop.\n\n")
 
-	for {
+	online := func() bool { return bypass.HasInternetVia(ctx, 0) }
+	pause := func(d time.Duration) bool {
 		select {
 		case <-ctx.Done():
-			fmt.Println()
-			fmt.Println("  Watch mode stopped. Original state restored.")
-			fmt.Println()
-			return
-		default:
+			return false
+		case <-time.After(d):
+			return true
 		}
+	}
 
+	for ctx.Err() == nil {
 		ts := time.Now().Format("15:04:05")
-
-		if bypass.HasInternet() {
+		if online() {
 			fmt.Printf("  %s  %s  Connected\n", dim(ts), green("OK"))
 			wasDown := disconnectCount > 0
 			disconnectCount = 0
-			// On a connectivity RESTORE transition, offer any queued
-			// unsolved-network reports for consent-gated submission (once).
 			if wasDown {
 				_ = failreport.MaybeOfferPending(os.Stdin, os.Stdout)
 			}
-		} else {
+		} else if ctx.Err() == nil {
 			disconnectCount++
 			fmt.Printf("  %s  %s  Session expired (attempt %d)\n", dim(ts), red("DOWN"), disconnectCount)
 
-			// Rotate MAC.
 			newMAC := platform.GenerateRandomMAC()
 			fmt.Printf("  %s  %s  Rotating MAC to %s\n", dim(ts), yellow("MAC"), newMAC)
-
 			if err := platform.SetMAC(iface, newMAC); err != nil {
 				fmt.Printf("  %s  %s  MAC set failed: %v\n", dim(ts), red("ERR"), err)
 			} else {
-				// DHCP renew.
 				fmt.Printf("  %s  %s  Renewing DHCP...\n", dim(ts), yellow("DHCP"))
 				if err := platform.RenewDHCP(iface); err != nil {
 					fmt.Printf("  %s  %s  DHCP renew failed: %v\n", dim(ts), red("ERR"), err)
 				}
-
-				// Wait for network to stabilize.
-				time.Sleep(3 * time.Second)
-
-				// Try auto-login.
-				if !bypass.HasInternet() {
-					portalURL := flagPortalURL
-					if portalURL == "" {
-						fmt.Printf("  %s  %s  Detecting portal URL...\n", dim(ts), yellow("DETECT"))
-						portalURL = resolveWatchPortalURL(iface)
-					}
-					if portalURL == "" {
-						fmt.Printf("  %s  %s  No portal URL detected; manual login may be required\n", dim(ts), yellow("INFO"))
-						continue
-					}
-
-					fmt.Printf("  %s  %s  Trying auto-login...\n", dim(ts), yellow("LOGIN"))
-					result, err := portal.AutoLogin(portalURL)
-					if err != nil {
-						fmt.Printf("  %s  %s  Auto-login error: %v\n", dim(ts), red("ERR"), err)
-					} else if result.Success {
-						fmt.Printf("  %s  %s  %s\n", dim(ts), green("OK"), result.Details)
-					} else {
-						fmt.Printf("  %s  %s  %s\n", dim(ts), yellow("INFO"), result.Details)
-					}
+				if !pause(3 * time.Second) {
+					return
 				}
-
-				// Final connectivity check.
-				time.Sleep(2 * time.Second)
-				if bypass.HasInternet() {
+				if autoLogin && !online() && ctx.Err() == nil {
+					watchLogin(ts, iface)
+				}
+				if !pause(2 * time.Second) {
+					return
+				}
+				if online() {
 					fmt.Printf("  %s  %s  Reconnected!\n", dim(ts), green("OK"))
 				} else {
 					fmt.Printf("  %s  %s  Still disconnected\n", dim(ts), red("FAIL"))
 				}
 			}
 		}
-
-		// Sleep with cancellation support.
-		select {
-		case <-ctx.Done():
-			fmt.Println()
-			fmt.Println("  Watch mode stopped. Original state restored.")
-			fmt.Println()
+		if !pause(interval) {
 			return
-		case <-time.After(interval):
 		}
+	}
+}
+
+func watchLogin(ts, iface string) {
+	portalURL := flagPortalURL
+	if portalURL == "" {
+		fmt.Printf("  %s  %s  Detecting portal URL...\n", dim(ts), yellow("DETECT"))
+		portalURL = resolveWatchPortalURL(iface)
+	}
+	if portalURL == "" {
+		fmt.Printf("  %s  %s  No portal URL detected; manual login may be required\n", dim(ts), yellow("INFO"))
+		return
+	}
+	fmt.Printf("  %s  %s  Trying auto-login...\n", dim(ts), yellow("LOGIN"))
+	result, err := portal.AutoLogin(portalURL)
+	switch {
+	case err != nil:
+		fmt.Printf("  %s  %s  Auto-login error: %v\n", dim(ts), red("ERR"), err)
+	case result.Success:
+		fmt.Printf("  %s  %s  %s\n", dim(ts), green("OK"), result.Details)
+	default:
+		fmt.Printf("  %s  %s  %s\n", dim(ts), yellow("INFO"), result.Details)
 	}
 }
 

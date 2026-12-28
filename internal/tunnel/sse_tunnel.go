@@ -70,7 +70,7 @@ func StartSSETunnel(serverURL string, localPort int, timeout time.Duration) (*Ha
 	}
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := sseDo(baseURL, req)
 	if err != nil {
 		return nil, fmt.Errorf("sse tunnel: probe %s: %w", baseURL, err)
 	}
@@ -149,7 +149,7 @@ func handleSSESocks(client net.Conn, baseURL string) {
 	}
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := sseDo(baseURL, req)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		if resp != nil {
 			_ = resp.Body.Close()
@@ -248,7 +248,7 @@ func sseWriteLoop(client net.Conn, baseURL, sessionID string) {
 				return
 			}
 			postReq.Header.Set("Content-Type", "text/plain")
-			resp, postErr := http.DefaultClient.Do(postReq)
+			resp, postErr := sseDo(baseURL, postReq)
 			if postErr != nil {
 				return
 			}

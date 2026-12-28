@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"time"
 
 	"github.com/getlantern/systray"
 )
@@ -20,72 +21,64 @@ func RunTray(dashboardPort int) {
 		systray.SetTitle("NW")
 		systray.SetTooltip("nowifi -- No WiFi? Now WiFi.")
 
-		mAudit := systray.AddMenuItem("Run Audit", "Run full audit pipeline (sudo)")
+		mStatus := systray.AddMenuItem("Connection not checked", "Current connection status")
+		mStatus.Disable()
+		systray.AddSeparator()
+		mCheck := systray.AddMenuItem("Check Connection", "Refresh network and portal status")
 		mDiagnose := systray.AddMenuItem("Diagnose", "Read-only network assessment")
 		mProbe := systray.AddMenuItem("Probe Only", "Probe protocols only")
 		systray.AddSeparator()
 		mDashboard := systray.AddMenuItem("Open Dashboard", fmt.Sprintf("http://127.0.0.1:%d", dashboardPort))
 		systray.AddSeparator()
-		mReset := systray.AddMenuItem("Reset Network", "Emergency network cleanup")
+		mClear := systray.AddMenuItem("Clear Results", "Clear the dashboard results")
 		systray.AddSeparator()
 		mQuit := systray.AddMenuItem("Quit", "Exit nowifi menubar")
 
+		refresh := func() {
+			title, line, busy := trayStatus()
+			systray.SetTitle(title)
+			systray.SetTooltip("nowifi: " + line)
+			mStatus.SetTitle(line)
+			for _, item := range []*systray.MenuItem{mCheck, mDiagnose, mProbe, mClear} {
+				if busy {
+					item.Disable()
+				} else {
+					item.Enable()
+				}
+			}
+		}
+		start := func(label, status string, task func()) {
+			if begin(status, task) {
+				AppendLog("Menubar: " + label + " started")
+			} else {
+				AppendLog("Menubar: busy, ignoring " + label)
+			}
+			refresh()
+		}
+
 		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			refresh()
 			for {
 				select {
-				case <-mAudit.ClickedCh:
-					go func() {
-						AppendLog("Menubar: Run Audit triggered")
-						state.mu.Lock()
-						if state.Status == "idle" || state.Status == "error" {
-							state.Status = "probing"
-							state.mu.Unlock()
-							runAuditBackground()
-						} else {
-							state.mu.Unlock()
-							AppendLog("Menubar: busy, ignoring audit request")
-						}
-					}()
-
+				case <-ticker.C:
+					refresh()
+				case <-mCheck.ClickedCh:
+					start("Check Connection", "checking", runCheckBackground)
 				case <-mDiagnose.ClickedCh:
-					go func() {
-						AppendLog("Menubar: Diagnose triggered")
-						state.mu.Lock()
-						if state.Status == "idle" || state.Status == "error" {
-							state.Status = "diagnosing"
-							state.mu.Unlock()
-							runDiagnoseBackground()
-						} else {
-							state.mu.Unlock()
-							AppendLog("Menubar: busy, ignoring diagnose request")
-						}
-					}()
-
+					start("Diagnose", "diagnosing", runDiagnoseBackground)
 				case <-mProbe.ClickedCh:
-					go func() {
-						AppendLog("Menubar: Probe triggered")
-						state.mu.Lock()
-						if state.Status == "idle" || state.Status == "error" {
-							state.Status = "probing"
-							state.mu.Unlock()
-							runProbeBackground()
-						} else {
-							state.mu.Unlock()
-							AppendLog("Menubar: busy, ignoring probe request")
-						}
-					}()
-
+					start("Probe Only", "probing", runProbeBackground)
 				case <-mDashboard.ClickedCh:
 					url := fmt.Sprintf("http://127.0.0.1:%d", dashboardPort)
 					AppendLog(fmt.Sprintf("Menubar: Opening %s", url))
 					_ = exec.CommandContext(context.Background(), "open", url).Start()
-
-				case <-mReset.ClickedCh:
-					go func() {
-						AppendLog("Menubar: Reset triggered")
-						runResetBackground()
-					}()
-
+				case <-mClear.ClickedCh:
+					if !clearResults() {
+						AppendLog("Menubar: busy, cannot clear results")
+					}
+					refresh()
 				case <-mQuit.ClickedCh:
 					systray.Quit()
 					return

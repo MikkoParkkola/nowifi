@@ -198,6 +198,9 @@ func TestGithubCodespace_HappyPathURL(t *testing.T) {
 	if info.Provider != "github_codespace" {
 		t.Errorf("Provider = %q, want github_codespace", info.Provider)
 	}
+	if got := LoadConfig()["tunnel_server"]; got != wantURL {
+		t.Errorf("saved tunnel_server = %q, want %q", got, wantURL)
+	}
 }
 
 // ---------------------------------------------------------------------------

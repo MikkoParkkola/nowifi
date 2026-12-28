@@ -177,7 +177,7 @@ func TestReadmeTechniqueClaimsMatchImplementation(t *testing.T) {
 	if !strings.Contains(readme, fmt.Sprintf("One command. %d techniques.", totalTechniques)) {
 		t.Fatalf("README should advertise the current overall technique count of %d", totalTechniques)
 	}
-	if !strings.Contains(readme, fmt.Sprintf("tries %d bypass techniques automatically", len(bypassMethods))) {
+	if !strings.Contains(readme, fmt.Sprintf("%d portal techniques", len(bypassMethods))) {
 		t.Fatalf("README should advertise the current bypass technique count of %d", len(bypassMethods))
 	}
 	if !strings.Contains(readme, fmt.Sprintf("## %d Techniques", totalTechniques)) {
@@ -193,23 +193,14 @@ func TestReadmeTechniqueClaimsMatchImplementation(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestRunBypasses_StopsOnFirstSuccess(t *testing.T) {
-	// Provide IPv6 open so the first technique succeeds immediately.
-	probes := &ProbeResults{
-		IPv6: ProbeResult{IsOpen: true, Details: "Global IPv6 available"},
-	}
-	config := &Config{Interface: "en0"}
-	plat := &mockPlatform{}
+	stubRunners(t, map[Method]Result{CNASpoof: {Method: CNASpoof, Success: true, Details: "ok"}})
+	results := RunBypasses(&ProbeResults{}, &Config{Interface: "en0"}, &mockPlatform{})
 
-	results := RunBypasses(probes, config, plat)
-
-	if len(results) != 1 {
-		t.Fatalf("expected 1 result (stop on first success), got %d", len(results))
+	if len(results) != 3 {
+		t.Fatalf("expected 3 results (stop on first success), got %d", len(results))
 	}
-	if !results[0].Success {
-		t.Error("expected first result to be successful")
-	}
-	if results[0].Method != IPv6Bypass {
-		t.Errorf("expected method %s, got %s", IPv6Bypass, results[0].Method)
+	if !results[2].Success || results[2].Method != CNASpoof {
+		t.Errorf("expected CNA success last, got %+v", results[2])
 	}
 }
 
@@ -221,6 +212,7 @@ func TestRunBypasses_ReturnsResults(t *testing.T) {
 	// All probes closed, no servers configured. Network-dependent techniques
 	// (CNA spoof, JS bypass) may succeed if the test host has internet, so
 	// we verify structural properties rather than exact counts.
+	stubRunners(t, nil)
 	probes := &ProbeResults{}
 	config := &Config{Interface: "en0"}
 	plat := &mockPlatform{}
@@ -230,8 +222,9 @@ func TestRunBypasses_ReturnsResults(t *testing.T) {
 	if len(results) == 0 {
 		t.Fatal("expected at least 1 result")
 	}
-	if len(results) > 19 {
-		t.Fatalf("got %d results, but there are only 19 techniques", len(results))
+	total := techniques.BypassTechniqueCount()
+	if len(results) > total {
+		t.Fatalf("got %d results, but there are only %d techniques", len(results), total)
 	}
 
 	// If last result is a success, RunBypasses stopped early (correct).
@@ -246,8 +239,8 @@ func TestRunBypasses_ReturnsResults(t *testing.T) {
 		}
 	} else {
 		// All failed: should have tried all 19.
-		if len(results) != 19 {
-			t.Errorf("all failed but got %d results instead of 19", len(results))
+		if len(results) != total {
+			t.Errorf("all failed but got %d results instead of %d", len(results), total)
 		}
 	}
 }
@@ -385,6 +378,7 @@ func TestFinalizeSuccessfulTunnelResult_StopsTunnelOnProxySetupFailure(t *testin
 // ---------------------------------------------------------------------------
 
 func TestRunBypasses_NilPlatform(t *testing.T) {
+	stubRunners(t, map[Method]Result{IPv6Bypass: {Method: IPv6Bypass, Success: true, Details: "test"}})
 	probes := &ProbeResults{
 		IPv6: ProbeResult{IsOpen: true, Details: "test"},
 	}
@@ -395,8 +389,8 @@ func TestRunBypasses_NilPlatform(t *testing.T) {
 	if len(results) == 0 {
 		t.Fatal("expected at least 1 result with nil platform")
 	}
-	if results[0].Method != IPv6Bypass || !results[0].Success {
-		t.Error("IPv6 bypass should succeed even with nil plat")
+	if results[0].Method != IPv6Bypass || results[0].Success || !results[0].Finding {
+		t.Error("IPv6 bypass should be reported as a finding even with nil plat")
 	}
 }
 
@@ -405,6 +399,8 @@ func TestRunBypasses_NilPlatform(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestRunBypasses_PanicRecovery(t *testing.T) {
+	stubRunners(t, nil)
+	techniqueRunnerByMethod[CNASpoof] = techniqueRunner{run: func(*ProbeResults, *Config, PlatformOps) Result { panic("boom") }}
 	// RunBypasses has defer/recover in the technique loop.
 	// We verify this by checking that a panicking function path
 	// does not crash the whole engine. The IPv6 path cannot panic,
@@ -418,6 +414,9 @@ func TestRunBypasses_PanicRecovery(t *testing.T) {
 	if len(results) == 0 {
 		t.Fatal("expected results even if all techniques fail")
 	}
+	if !strings.Contains(results[2].Details, "panic") {
+		t.Errorf("expected recovered panic, got %q", results[2].Details)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -425,6 +424,7 @@ func TestRunBypasses_PanicRecovery(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestRunBypasses_TechniqueOrdering(t *testing.T) {
+	stubRunners(t, nil)
 	// All probes closed, no servers. Track the order of Methods attempted.
 	probes := &ProbeResults{}
 	config := &Config{Interface: "en0"}
@@ -717,6 +717,14 @@ func TestTryJSBypass_NoPanic(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestRunBypasses_NoServer_SkipsWithMessage(t *testing.T) {
+	keep := map[Method]techniqueRunner{}
+	for _, m := range []Method{ChiselTunnel, DNSTunnel, ICMPTunnel, VPNPort53, QUICTunnel, NTPTunnel} {
+		keep[m] = techniqueRunnerByMethod[m]
+	}
+	stubRunners(t, nil)
+	for m, r := range keep {
+		techniqueRunnerByMethod[m] = r
+	}
 	probes := &ProbeResults{
 		DNS:  ProbeResult{IsOpen: true},
 		ICMP: ProbeResult{IsOpen: true},
@@ -2588,6 +2596,14 @@ func TestMeasureNetworkLatency_UnreachableHost(t *testing.T) {
 
 func TestRunBypasses_WithMockInternet(t *testing.T) {
 	defer saveHooks(t)()
+	keep := map[Method]techniqueRunner{}
+	for _, m := range []Method{CNASpoof, JSBypass, MACCloneIdle, MACClone, MACRotate, DHCPRotate} {
+		keep[m] = techniqueRunnerByMethod[m]
+	}
+	stubRunners(t, nil)
+	for m, r := range keep {
+		techniqueRunnerByMethod[m] = r
+	}
 
 	// Make hasInternet succeed so MAC/DHCP techniques can succeed.
 	internetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2632,6 +2648,9 @@ func TestRunBypasses_WithMockInternet(t *testing.T) {
 
 func TestRunBypasses_NoTunnelServerLog(t *testing.T) {
 	defer saveHooks(t)()
+	ipv6 := techniqueRunnerByMethod[IPv6Bypass]
+	stubRunners(t, nil)
+	techniqueRunnerByMethod[IPv6Bypass] = ipv6
 
 	// Force everything to fail fast.
 	cnaCheckURL = "http://127.0.0.1:1"
@@ -2642,9 +2661,9 @@ func TestRunBypasses_NoTunnelServerLog(t *testing.T) {
 	config := &Config{Interface: "en0"} // no TunnelServer
 
 	results := RunBypasses(probes, config, nil)
-	// IPv6 succeeds immediately.
-	if len(results) == 0 || !results[0].Success {
-		t.Error("expected IPv6 to succeed")
+	// IPv6 is only an observation.
+	if len(results) == 0 || results[0].Success || !results[0].Finding {
+		t.Error("expected IPv6 to be reported as a finding")
 	}
 }
 
@@ -2699,6 +2718,7 @@ func TestTryDefaultCreds_SecondPathHasForm(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestRunBypasses_AllFail_ClearErrorReport(t *testing.T) {
+	stubRunners(t, nil)
 	// All probes closed, no servers, no tunnel config.
 	probes := &ProbeResults{}
 	config := &Config{Interface: "en0"}
@@ -2712,14 +2732,8 @@ func TestRunBypasses_AllFail_ClearErrorReport(t *testing.T) {
 	results := RunBypasses(probes, config, plat)
 
 	// Every technique should have been tried.
-	if len(results) != 19 {
-		// Some techniques (CNA, JS) may succeed if the test machine has internet.
-		// If any succeeded, RunBypasses stops early (correct behavior).
-		lastSuccess := results[len(results)-1].Success
-		if !lastSuccess && len(results) != 19 {
-			t.Errorf("all failed but got %d results instead of 19", len(results))
-		}
-		return
+	if total := techniques.BypassTechniqueCount(); len(results) != total {
+		t.Fatalf("all failed but got %d results instead of %d", len(results), total)
 	}
 
 	// Every result should have a non-empty Details explaining the failure.
@@ -2818,6 +2832,7 @@ func TestMeasureNetworkLatency_UnreachableIP(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestRunBypasses_EmptyInterface(t *testing.T) {
+	stubRunners(t, nil)
 	probes := &ProbeResults{IPv6: ProbeResult{IsOpen: true}}
 	config := &Config{Interface: ""}
 	plat := &mockPlatform{}

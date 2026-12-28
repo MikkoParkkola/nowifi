@@ -50,6 +50,18 @@ func assertAuthorizationFor(provider, localTarget string) error {
 // appendAuditLogFor writes a JSON audit entry with the given provider name.
 // The cloudflare_quick.go appendAuditLog() calls this with provider="cloudflare_quick".
 func appendAuditLogFor(provider, localTarget string) error {
+	return writeAuditEntry("tunnel_auth_asserted", provider, localTarget)
+}
+
+// LogAuthorization records that the user confirmed an action in the
+// authorization log (~/.nowifi/audit.log). The target is stored hashed.
+func LogAuthorization(action, target string) {
+	if err := writeAuditEntry("action_auth_asserted", action, target); err != nil {
+		fmt.Fprintf(os.Stderr, "   warn: could not write audit log: %v\n", err)
+	}
+}
+
+func writeAuditEntry(event, provider, localTarget string) error {
 	dir := nowifiDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create ~/.nowifi: %w", err)
@@ -66,7 +78,7 @@ func appendAuditLogFor(provider, localTarget string) error {
 	// auditEntry type is defined in cloudflare_quick.go and shared here.
 	entry := auditEntry{
 		TS:       time.Now().UTC().Format(time.RFC3339),
-		Event:    "tunnel_auth_asserted",
+		Event:    event,
 		Provider: provider,
 		Target:   fmt.Sprintf("%x", h),
 	}

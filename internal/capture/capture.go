@@ -32,6 +32,20 @@ type AuditRecord struct {
 	Probes     map[string]bool `json:"probes"`
 	Duration   string          `json:"duration"`
 	ReportFile string          `json:"report_file,omitempty"`
+	Renewals   int             `json:"renewals,omitempty"`
+	Attempts   []Attempt       `json:"attempts,omitempty"`
+}
+
+// Attempt is the outcome of one technique in a session.
+type Attempt struct {
+	Technique string `json:"technique"`
+	Outcome   string `json:"outcome"`
+	Details   string `json:"details,omitempty"`
+}
+
+// ClearAudits deletes all saved sessions.
+func ClearAudits() error {
+	return os.RemoveAll(capturesDir())
 }
 
 // capturesDir returns the directory for audit captures.
@@ -88,6 +102,9 @@ func ListAudits() ([]AuditRecord, error) {
 
 // GetAudit returns a single audit record by ID.
 func GetAudit(id string) (*AuditRecord, error) {
+	if id == "" || filepath.Base(id) != id {
+		return nil, fmt.Errorf("invalid audit id %q", id)
+	}
 	recPath := filepath.Join(capturesDir(), id+".json")
 	data, err := os.ReadFile(recPath)
 	if err != nil {

@@ -5,6 +5,7 @@ package cli
 
 import (
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	cfgpkg "github.com/MikkoParkkola/nowifi/internal/config"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/server"
+	"github.com/MikkoParkkola/nowifi/internal/tunnel"
 	"github.com/spf13/cobra"
 )
 
@@ -20,6 +22,7 @@ var configShowSecrets bool
 type configEntry struct {
 	Key    string
 	Secret bool
+	Opaque bool
 	Get    func(*cfgpkg.Config) string
 	Set    func(*cfgpkg.Config, string) error
 	Unset  func(*cfgpkg.Config)
@@ -46,9 +49,9 @@ var configListCmd = &cobra.Command{
 		for _, entry := range sortedConfigEntries() {
 			value := entry.Get(cfg)
 			if entry.Secret && !configShowSecrets {
-				value = redactConfigValue(value)
+				value = entry.redact(value)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "  %-18s %s\n", entry.Key, value)
+			fmt.Fprintf(cmd.OutOrStdout(), "  %-22s %s\n", entry.Key, value)
 		}
 		return nil
 	},
@@ -69,7 +72,7 @@ var configGetCmd = &cobra.Command{
 		}
 		value := entry.Get(cfg)
 		if entry.Secret && !configShowSecrets {
-			value = redactConfigValue(value)
+			value = entry.redact(value)
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), value)
 		return nil
@@ -163,18 +166,26 @@ func unknownConfigKey(key string) error {
 }
 
 func redactConfigValue(value string) string {
-	if value == "" {
-		return ""
+	if !strings.Contains(value, "://") {
+		return value
 	}
 	return server.RedactURLSecrets(value)
+}
+
+func (e configEntry) redact(value string) string {
+	if e.Opaque && value != "" {
+		return "REDACTED"
+	}
+	return redactConfigValue(value)
 }
 
 func configEntries() []configEntry {
 	defaults := cfgpkg.Defaults()
 	stringEntry := func(key, _ string, get func(*cfgpkg.Config) string, set func(*cfgpkg.Config, string), unset func(*cfgpkg.Config), validate func(string) (string, error)) configEntry {
 		return configEntry{
-			Key: key,
-			Get: get,
+			Key:    key,
+			Secret: true,
+			Get:    get,
 			Set: func(cfg *cfgpkg.Config, value string) error {
 				value = strings.TrimSpace(value)
 				if validate != nil {
@@ -223,7 +234,17 @@ func configEntries() []configEntry {
 	}, validateCFWorkersConfigURL)
 	cfWorkersEntry.Secret = true
 
+	tunnelServerEntry := stringEntry("tunnel_server", "Chisel tunnel endpoint URL", func(c *cfgpkg.Config) string { return c.TunnelServer }, func(c *cfgpkg.Config, v string) { c.TunnelServer = v }, func(c *cfgpkg.Config) { c.TunnelServer = "" }, platform.ValidateURL)
+	tunnelServerEntry.Secret = true
+	tokenEntry := stringEntry("tunnel_token", "Credential for your built-in tunnel server", func(c *cfgpkg.Config) string { return c.TunnelToken }, func(c *cfgpkg.Config, v string) { c.TunnelToken = v }, func(c *cfgpkg.Config) { c.TunnelToken = "" }, validateTunnelToken)
+	tokenEntry.Secret = true
+	tokenEntry.Opaque = true
+
 	return []configEntry{
+		tunnelServerEntry,
+		tokenEntry,
+		stringEntry("tunnel_cert_pin", "SHA-256 fingerprint of your tunnel server certificate", func(c *cfgpkg.Config) string { return c.TunnelCertPin }, func(c *cfgpkg.Config, v string) { c.TunnelCertPin = v }, func(c *cfgpkg.Config) { c.TunnelCertPin = "" }, tunnel.NormalizePin),
+		boolEntry("allow_affects_others", "Enable techniques that affect other devices", func(c *cfgpkg.Config) bool { return c.AllowAffectsOthers }, func(c *cfgpkg.Config, v bool) { c.AllowAffectsOthers = v }, func(c *cfgpkg.Config) { c.AllowAffectsOthers = false }),
 		stringEntry("connectip_server", "CONNECT-IP proxy URL", func(c *cfgpkg.Config) string { return c.ConnectIPServer }, func(c *cfgpkg.Config, v string) { c.ConnectIPServer = v }, func(c *cfgpkg.Config) { c.ConnectIPServer = "" }, platform.ValidateURL),
 		cfWorkersEntry,
 		stringEntry("dns_domain", "DNS tunnel domain", func(c *cfgpkg.Config) string { return c.DNSDomain }, func(c *cfgpkg.Config, v string) { c.DNSDomain = v }, func(c *cfgpkg.Config) { c.DNSDomain = "" }, platform.ValidateDomain),
@@ -239,9 +260,8 @@ func configEntries() []configEntry {
 		stringEntry("ntp_server", "NTP tunnel server IP", func(c *cfgpkg.Config) string { return c.NTPServer }, func(c *cfgpkg.Config, v string) { c.NTPServer = v }, func(c *cfgpkg.Config) { c.NTPServer = "" }, platform.ValidateIP),
 		stringEntry("quic_server", "QUIC/Hysteria2 server address", func(c *cfgpkg.Config) string { return c.QUICServer }, func(c *cfgpkg.Config, v string) { c.QUICServer = v }, func(c *cfgpkg.Config) { c.QUICServer = "" }, platform.ValidateServerAddr),
 		stringEntry("sse_server", "SSE relay server URL", func(c *cfgpkg.Config) string { return c.SSEServer }, func(c *cfgpkg.Config, v string) { c.SSEServer = v }, func(c *cfgpkg.Config) { c.SSEServer = "" }, platform.ValidateURL),
-		stringEntry("tunnel_server", "Chisel tunnel endpoint URL", func(c *cfgpkg.Config) string { return c.TunnelServer }, func(c *cfgpkg.Config, v string) { c.TunnelServer = v }, func(c *cfgpkg.Config) { c.TunnelServer = "" }, platform.ValidateURL),
 		stringEntry("vpn_server", "VPN-on-port-53 server host:port", func(c *cfgpkg.Config) string { return c.VPNServer }, func(c *cfgpkg.Config, v string) { c.VPNServer = v }, func(c *cfgpkg.Config) { c.VPNServer = "" }, platform.ValidateServerAddr),
-		stringEntry("ws_server", "WebSocket tunnel server URL", func(c *cfgpkg.Config) string { return c.WSServer }, func(c *cfgpkg.Config, v string) { c.WSServer = v }, func(c *cfgpkg.Config) { c.WSServer = "" }, platform.ValidateURL),
+		stringEntry("ws_server", "WebSocket tunnel server URL", func(c *cfgpkg.Config) string { return c.WSServer }, func(c *cfgpkg.Config, v string) { c.WSServer = v }, func(c *cfgpkg.Config) { c.WSServer = "" }, validateWSURL),
 		stringEntry("wt_server", "WebTransport tunnel server URL", func(c *cfgpkg.Config) string { return c.WTServer }, func(c *cfgpkg.Config, v string) { c.WTServer = v }, func(c *cfgpkg.Config) { c.WTServer = "" }, platform.ValidateURL),
 		boolEntry("auto_login", "Enable saved portal login automation", func(c *cfgpkg.Config) bool { return c.AutoLogin }, func(c *cfgpkg.Config, v bool) { c.AutoLogin = v }, func(c *cfgpkg.Config) { c.AutoLogin = defaults.AutoLogin }),
 		boolEntry("stealth", "Enable randomized probe timing by default", func(c *cfgpkg.Config) bool { return c.Stealth }, func(c *cfgpkg.Config, v bool) { c.Stealth = v }, func(c *cfgpkg.Config) { c.Stealth = defaults.Stealth }),
@@ -265,4 +285,26 @@ func validateCFWorkersConfigURL(value string) (string, error) {
 		return "", fmt.Errorf("missing nowifi_token query parameter; recreate the Worker with `nowifi server create -p cloudflare`")
 	}
 	return normalized, nil
+}
+
+func validateTunnelToken(value string) (string, error) {
+	if len(value) < tunnel.MinTokenLength || strings.ContainsAny(value, " \t\r\n") {
+		return "", fmt.Errorf("tunnel credential must be at least %d characters without spaces", tunnel.MinTokenLength)
+	}
+	return value, nil
+}
+
+func validateWSURL(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if !strings.HasPrefix(value, "ws://") && !strings.HasPrefix(value, "wss://") {
+		if normalized, err := validateURLOrServerAddr(value); err == nil {
+			return normalized, nil
+		}
+		return "", fmt.Errorf("invalid WebSocket URL %q: use wss://host", value)
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("invalid WebSocket URL %q: use wss://host", value)
+	}
+	return u.String(), nil
 }

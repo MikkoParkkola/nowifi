@@ -71,6 +71,7 @@ func StartH2ConnectTunnel(serverURL string, localPort int, timeout time.Duration
 	if clientInsecureTLSForTest {
 		tlsConf.InsecureSkipVerify = true //nolint:gosec // test-only
 	}
+	applyPin(tlsConf, serverURL)
 
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), timeout)
 	defer probeCancel()
@@ -199,6 +200,7 @@ func handleH2Socks(client net.Conn, transport *http.Transport, proxyBase string)
 		return
 	}
 	req.Host = target
+	addAuth(req, proxyBase)
 
 	resp, err := transport.RoundTrip(req)
 	if err != nil {

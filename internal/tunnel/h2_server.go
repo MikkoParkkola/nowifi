@@ -25,6 +25,7 @@ import (
 
 // H2ProxyServer is an HTTP/2 CONNECT proxy server.
 type H2ProxyServer struct {
+	policy serverPolicy
 	server *http.Server
 	ln     net.Listener
 	addr   string
@@ -34,6 +35,10 @@ type H2ProxyServer struct {
 
 // ListenH2Proxy starts an HTTP/2 CONNECT proxy server.
 func ListenH2Proxy(cfg HTTP3ServerConfig) (*H2ProxyServer, error) {
+	policy, err := newServerPolicy(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Listen == "" {
 		cfg.Listen = "0.0.0.0:443"
 	}
@@ -54,12 +59,13 @@ func ListenH2Proxy(cfg HTTP3ServerConfig) (*H2ProxyServer, error) {
 	}
 
 	srv := &H2ProxyServer{
-		ln:   ln,
-		addr: ln.Addr().String(),
+		policy: policy,
+		ln:     ln,
+		addr:   ln.Addr().String(),
 	}
 
 	srv.server = &http.Server{
-		Handler:           http.HandlerFunc(srv.handleProxy),
+		Handler:           policy.requireAuth(http.HandlerFunc(srv.handleProxy)),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -109,8 +115,7 @@ func (s *H2ProxyServer) handleProxy(w http.ResponseWriter, r *http.Request) {
 	// Dial target.
 	dialCtx, dialCancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer dialCancel()
-	var d net.Dialer
-	upstream, err := d.DialContext(dialCtx, "tcp", target)
+	upstream, err := s.policy.dial(dialCtx, target)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("dial %s: %v", target, err), http.StatusBadGateway)
 		return

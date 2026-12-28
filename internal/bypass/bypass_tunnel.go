@@ -28,7 +28,6 @@ type cfWorkersDeps struct {
 
 var defaultCFWorkersDeps = cfWorkersDeps{
 	loadConfig:   server.LoadConfig,
-	setupWorker:  server.SetupCloudflareWorker,
 	verifyWorker: tunnel.VerifyCFWorkersProxy,
 }
 
@@ -136,9 +135,6 @@ func tryCFWorkersWithDeps(config *Config, probes *ProbeResults, deps cfWorkersDe
 	if deps.loadConfig == nil {
 		deps.loadConfig = server.LoadConfig
 	}
-	if deps.setupWorker == nil {
-		deps.setupWorker = server.SetupCloudflareWorker
-	}
 	if deps.verifyWorker == nil {
 		deps.verifyWorker = tunnel.VerifyCFWorkersProxy
 	}
@@ -157,7 +153,11 @@ func tryCFWorkersWithDeps(config *Config, probes *ProbeResults, deps cfWorkersDe
 		}
 	}
 
-	// Auto-deploy: if still no URL, try to deploy a free CF Worker.
+	// Never deploy a remote service without the user asking for it.
+	if workerURL == "" && deps.setupWorker == nil {
+		return Result{Method: CFWorkers, Success: false,
+			Details: "No CF Workers URL configured. Run `nowifi server create` to set one up."}
+	}
 	if workerURL == "" {
 		logStatus("No CF Workers URL — attempting auto-deploy (free, ~30s)...")
 		info, err := deps.setupWorker()
@@ -416,6 +416,11 @@ func tryHTTP3Tunnel(config *Config, probes *ProbeResults) Result {
 func deriveHTTP3URL(in string) string {
 	if in == "" {
 		return ""
+	}
+	if u, err := url.Parse(in); err == nil && u.User != nil {
+		u.User = nil
+		u.RawQuery = ""
+		in = u.String()
 	}
 	switch {
 	case strings.HasPrefix(in, "https://"):

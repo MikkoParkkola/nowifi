@@ -49,7 +49,7 @@ func (p libp2pProvider) Create(ctx context.Context, opts CreateOpts) (*Info, err
 	if err != nil {
 		return nil, fmt.Errorf("libp2p: keygen: %w", err)
 	}
-	_ = priv // used once the libp2p host is wired
+	_ = priv                              // used once the libp2p host is wired
 	peerID := fmt.Sprintf("%x", pub[:12]) // truncated fingerprint for display
 
 	// Generate 3-word pairing code (33 bits entropy, 5-min TTL).
