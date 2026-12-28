@@ -9,8 +9,8 @@ Generated from the command tree and the technique registry. Run `make docs` afte
 No WiFi? Now WiFi.
 
 - `--accept-terms`: Allow automatic acceptance of network terms after a first-run acknowledgement
-- `--allow-affects-others`: Enable techniques that affect other devices or the network operator
-- `--allow-disruption`: Allow methods that may interrupt other clients or trigger active defenses
+- `--allow-affects-others`: Alias for --allow-disruption
+- `--allow-disruption`: Allow methods that may interrupt other clients or trigger active defenses (includes --allow-affects-others)
 - `--approve-all`: Pre-approve all selected active attempts after displaying their side effects
 - `--auto-register`: Allow automatic registration on free portals without verification
 - `--dry-run`: Read-only diagnosis listing feasible techniques (same as nowifi diagnose)
