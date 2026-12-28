@@ -259,12 +259,6 @@ func probeDNS(ctx context.Context, stealth bool) DnsProbeResult {
 	return result
 }
 
-// tryDNSResolve attempts to resolve a domain using a specific DNS resolver
-// by sending a raw DNS query packet over UDP.
-func tryDNSResolve(resolverIP, domain string) string {
-	return tryDNSResolveContext(context.Background(), resolverIP, domain)
-}
-
 func tryDNSResolveContext(ctx context.Context, resolverIP, domain string) string {
 	conn, err := dialWithTimeout(ctx, "udp", resolverIP+":53", 5*time.Second)
 	if err != nil {

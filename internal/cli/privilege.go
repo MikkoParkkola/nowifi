@@ -8,14 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/MikkoParkkola/nowifi/internal/privilege"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 var (
@@ -153,7 +151,7 @@ func privilegeConsent(cmd *cobra.Command, yes bool, question string) error {
 		fmt.Fprintln(cmd.OutOrStdout(), "Approved by --yes.")
 		return nil
 	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	if !stdinIsTerminal() {
 		return errors.New("interactive consent required; rerun with --yes after reviewing the side effects")
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s [y/N] ", question)

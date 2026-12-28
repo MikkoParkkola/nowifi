@@ -200,7 +200,11 @@ func (cfg *upstreamProxyConfig) dialSOCKS5(ctx context.Context, host string, por
 	if cfg.hasAuth {
 		methods = append(methods, 0x02)
 	}
-	greeting := []byte{0x05, byte(len(methods))}
+	// SOCKS5 auth field limit: RFC 1929 allows up to 255 bytes per field.
+	if len(cfg.username) > 255 || len(cfg.password) > 255 {
+		return nil, errors.New("upstream SOCKS5: username or password exceeds 255 bytes")
+	}
+	greeting := []byte{0x05, byte(len(methods))} //nolint:gosec // method list is fixed at one or two entries.
 	greeting = append(greeting, methods...)
 	if err = writeProxyBytes(conn, greeting); err != nil {
 		return nil, err
@@ -218,9 +222,9 @@ func (cfg *upstreamProxyConfig) dialSOCKS5(ctx context.Context, host string, por
 		if !cfg.hasAuth {
 			return nil, errors.New("upstream SOCKS5: authentication required")
 		}
-		auth := []byte{0x01, byte(len(cfg.username))}
+		auth := []byte{0x01, byte(len(cfg.username))} //nolint:gosec // length validated against the 255-byte SOCKS5 limit above.
 		auth = append(auth, cfg.username...)
-		auth = append(auth, byte(len(cfg.password)))
+		auth = append(auth, byte(len(cfg.password))) //nolint:gosec // length validated against the 255-byte SOCKS5 limit above.
 		auth = append(auth, cfg.password...)
 		if err = writeProxyBytes(conn, auth); err != nil {
 			return nil, err
@@ -246,13 +250,13 @@ func (cfg *upstreamProxyConfig) dialSOCKS5(ctx context.Context, host string, por
 		request = append(request, 0x04)
 		request = append(request, ip.To16()...)
 	case len(host) > 0 && len(host) <= 255:
-		request = append(request, 0x03, byte(len(host)))
+		request = append(request, 0x03, byte(len(host))) //nolint:gosec // host length validated <= 255 in the case guard.
 		request = append(request, host...)
 	default:
 		return nil, errors.New("upstream SOCKS5: invalid target host")
 	}
 	var portBytes [2]byte
-	binary.BigEndian.PutUint16(portBytes[:], uint16(port))
+	binary.BigEndian.PutUint16(portBytes[:], uint16(port)) //nolint:gosec // port range-checked to 0..65535 in normalizeProxyTarget.
 	request = append(request, portBytes[:]...)
 	if err = writeProxyBytes(conn, request); err != nil {
 		return nil, err
@@ -358,11 +362,13 @@ type localSOCKSForwarder struct {
 }
 
 func startLocalSOCKSForwarder(localPort int, method string, dial func(context.Context, string) (net.Conn, error), onClose func()) (*Handle, error) {
-	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", localPort))
+	ctx, cancel := context.WithCancel(context.Background())
+	listenCfg := &net.ListenConfig{}
+	listener, err := listenCfg.Listen(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", localPort))
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("%s: listen: %w", method, err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	forwarder := &localSOCKSForwarder{
 		listener: listener,
 		dial:     dial,

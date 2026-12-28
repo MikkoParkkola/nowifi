@@ -153,7 +153,7 @@ func loadSSHAuthMethods(sshDir, agentSocket string, timeout time.Duration) ([]ss
 
 	var agentConn net.Conn
 	if agentSocket != "" {
-		conn, err := net.DialTimeout("unix", agentSocket, timeout)
+		conn, err := net.DialTimeout("unix", agentSocket, timeout) //nolint:gosec,noctx // local AF_UNIX agent socket dial, not an HTTP fetch.
 		if err == nil {
 			_ = conn.SetDeadline(time.Now().Add(timeout))
 			agentClient := agent.NewClient(conn)

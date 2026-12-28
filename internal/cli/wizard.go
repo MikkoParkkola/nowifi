@@ -17,7 +17,6 @@ import (
 
 	cfgpkg "github.com/MikkoParkkola/nowifi/internal/config"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
-	"golang.org/x/term"
 )
 
 func wizardPrompt(reader *bufio.Reader, label, fallback string) string {
@@ -62,7 +61,7 @@ func offerSSHHostTrust(reader *bufio.Reader, raw string) {
 		fmt.Println("Could not retrieve the SSH host key. nowifi will keep requiring a known_hosts entry.")
 		return
 	}
-	fingerprintCmd := exec.Command("ssh-keygen", "-lf", "-")
+	fingerprintCmd := exec.CommandContext(ctx, "ssh-keygen", "-lf", "-")
 	fingerprintCmd.Stdin = bytes.NewReader(keyscan)
 	fingerprint, err := fingerprintCmd.Output()
 	if err != nil {
@@ -99,7 +98,7 @@ func offerSSHHostTrust(reader *bufio.Reader, raw string) {
 // understand tunnel protocols or edit JSON. Every choice defaults to the
 // least disruptive behavior.
 func runGuidedSetup() {
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	if !stdinIsTerminal() {
 		fmt.Println("Guided setup needs an interactive terminal. Use nowifi config set for scripted configuration.")
 		return
 	}

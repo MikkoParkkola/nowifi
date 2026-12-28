@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
-	"golang.org/x/term"
 )
 
 // techniqueApproval explains consequences after probing has selected a
@@ -34,7 +33,7 @@ func techniqueApproval(approveAll bool) func(techniques.BypassTechniqueInfo) boo
 		if quit {
 			return false
 		}
-		if !term.IsTerminal(int(os.Stdin.Fd())) {
+		if !stdinIsTerminal() {
 			fmt.Println("    Skipped: interactive approval required (or explicitly use --approve-all)")
 			return false
 		}

@@ -102,7 +102,7 @@ func (c *Client) call(ctx context.Context, req Request) (Response, error) {
 	if err := conn.SetDeadline(deadline); err != nil {
 		return Response{}, err
 	}
-	payload, err := json.Marshal(req)
+	payload, err := json.Marshal(req) //nolint:gosec // password rides only the root-owned local IPC socket; String redacts it.
 	if err != nil {
 		return Response{}, err
 	}

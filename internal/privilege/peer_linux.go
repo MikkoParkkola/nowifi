@@ -7,6 +7,7 @@ package privilege
 
 import (
 	"errors"
+	"fmt"
 	"net"
 
 	"golang.org/x/sys/unix"
@@ -24,6 +25,10 @@ func authorizePeer(conn net.Conn) error {
 	var cred *unix.Ucred
 	var sockErr error
 	if err := raw.Control(func(fd uintptr) {
+		if fd > uintptr(^uint(0)>>1) {
+			sockErr = fmt.Errorf("file descriptor exceeds int range")
+			return
+		}
 		cred, sockErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	}); err != nil {
 		return errors.New("cannot inspect helper peer credentials")

@@ -24,7 +24,7 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func TestPlanInstallMissingPackageManagerReportsItems(t *testing.T) {
 	_, err := PlanInstall("linux", "", "", func(string) (string, error) {
-		return "", execNotFound
+		return "", errExecNotFound
 	})
 	if err == nil {
 		t.Fatal("PlanInstall succeeded without a package manager")
@@ -36,7 +36,7 @@ func TestPlanInstallMissingPackageManagerReportsItems(t *testing.T) {
 	}
 }
 
-var execNotFound = errors.New("executable file not found")
+var errExecNotFound = errors.New("executable file not found")
 
 func TestInstallExecutorPropagatesNamedFailures(t *testing.T) {
 	packageErr := errors.New("package install failed")

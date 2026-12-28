@@ -41,6 +41,6 @@ func sendAdditiveARPObservationOS(ifaceName string, ownIP net.IP, ownMAC, victim
 	return nil
 }
 
-func htons(value int) uint16 {
-	return uint16(value>>8) | uint16(value<<8)
+func htons(value uint16) uint16 {
+	return value>>8 | value<<8
 }

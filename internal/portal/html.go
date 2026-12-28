@@ -203,24 +203,6 @@ func parseForm(body, baseURL string) (string, []formField) {
 	return page.forms[0].action, page.forms[0].fields
 }
 
-func classifyForm(body string, fields []formField) string {
-	if socialRE.MatchString(body) {
-		return "social"
-	}
-	if roomCodeRE.MatchString(body) {
-		return "room_number"
-	}
-	for _, field := range fields {
-		if isEmailField(field) {
-			return "email"
-		}
-	}
-	if acceptTermsRE.MatchString(body) || freeAccessRE.MatchString(body) {
-		return "click_through"
-	}
-	return "unknown"
-}
-
 func unsupportedPortal(page portalPage) (string, string) {
 	fields := page.text
 	for _, form := range page.forms {

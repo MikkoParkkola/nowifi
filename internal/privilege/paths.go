@@ -31,4 +31,5 @@ func DefaultPaths() Paths {
 	}
 }
 
+//nolint:unused // proxyState is used by the macOS privileged helper.
 func (p Paths) proxyState() string { return filepath.Join(p.StateDir, "proxy-state.json") }

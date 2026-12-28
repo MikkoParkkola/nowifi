@@ -17,7 +17,6 @@ import (
 	"github.com/MikkoParkkola/nowifi/internal/server"
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 var (
@@ -88,13 +87,6 @@ func runCrack(cmd *cobra.Command, args []string) {
 	runCrackWithOptions(crackOptionsFromFlags(), crackYes)
 }
 
-// runPassiveCrack is the integrated bare-command path. It keeps all active
-// operations opt-in, uses any configured target/wordlist, and joins only after
-// recovering the credential internally. The password is never printed.
-func runPassiveCrack() {
-	runCrackWithOptions(crack.Options{Connect: true}, flagApproveAll)
-}
-
 func isOpenWiFi(security string) bool {
 	switch strings.ToLower(strings.TrimSpace(security)) {
 	case "", "open", "none", "unsecured":
@@ -105,7 +97,7 @@ func isOpenWiFi(security string) bool {
 }
 
 func selectWiFiTarget(targets []crack.WifiTarget) string {
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	if !stdinIsTerminal() {
 		fmt.Println("Select a network with --target <SSID>; unattended runs never guess a target.")
 		return ""
 	}

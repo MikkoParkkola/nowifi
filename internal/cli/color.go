@@ -6,12 +6,10 @@ package cli
 import (
 	"fmt"
 	"os"
-
-	"golang.org/x/term"
 )
 
 var useColor = func() bool {
-	return term.IsTerminal(int(os.Stdout.Fd())) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+	return stdoutIsTerminal() && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
 }()
 
 func green(s string) string {
