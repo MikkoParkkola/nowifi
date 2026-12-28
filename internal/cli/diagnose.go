@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/MikkoParkkola/nowifi/internal/bypass"
 	"github.com/MikkoParkkola/nowifi/internal/detect"
@@ -110,12 +111,14 @@ func runDiagnose(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Fprintln(progress, "  Probing protocols...")
 	}
-	probes := probe.ProbeAllWithProgress(context.Background(), iface, stealth, extractHost(flagTunnelServer),
-		func(name string, done, open bool) {
-			if done {
-				fmt.Fprintf(progress, "    %-10s %s\n", name, openLabel(open))
-			}
-		})
+	probes := probe.ProbeAllWithOptions(context.Background(), probe.ProbeOptions{
+		Interface:      iface,
+		Stealth:        stealth,
+		TunnelServerIP: extractHost(flagTunnelServer),
+		Timeout:        90 * time.Second,
+		Parallel:       4,
+		UseCache:       true,
+	})
 
 	bpConfig := buildBypassConfig(portalInfo, stealth)
 	rPortal := mapPortalInfo(portalInfo, wifi)
@@ -215,6 +218,8 @@ func diagnoseSignalsForConfig(probes *probe.ProbeResults, portal *detect.PortalI
 		signals.SSEServerConfigured = config.SSEServerURL != ""
 		signals.GRPCServerConfigured = config.GRPCServerURL != ""
 		signals.ConnectIPServerConfigured = config.ConnectIPServerURL != ""
+		signals.SSHServerConfigured = config.SSHServer != ""
+		signals.UpstreamProxyConfigured = config.UpstreamProxy != ""
 		signals.HTTP3Open = probes.QUIC.IsOpen && (config.HTTP3Server != "" || config.TunnelServer != "")
 	}
 	return signals

@@ -8,474 +8,313 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
 func TestDisposableEmail(t *testing.T) {
-	email := DisposableEmail()
-
-	if !strings.HasPrefix(email, "guest.") {
-		t.Errorf("email should start with 'guest.', got %q", email)
+	first := DisposableEmail()
+	second := DisposableEmail()
+	if !strings.HasPrefix(first, "guest.") || !strings.HasSuffix(first, "@protonmail.com") {
+		t.Fatalf("unexpected generated address %q", first)
 	}
-	if !strings.HasSuffix(email, "@protonmail.com") {
-		t.Errorf("email should end with '@protonmail.com', got %q", email)
-	}
-	if len(email) != len("guest.")+8+len("@protonmail.com") {
-		t.Errorf("email length unexpected: %q (len=%d)", email, len(email))
-	}
-
-	// Two calls should produce different emails.
-	email2 := DisposableEmail()
-	if email == email2 {
-		t.Error("two calls to DisposableEmail() produced the same result")
+	if first == second {
+		t.Fatal("generated addresses must be unique")
 	}
 }
 
-func TestDisposableEmail_ValidCharset(t *testing.T) {
-	for i := 0; i < 20; i++ {
-		email := DisposableEmail()
-		local := strings.TrimPrefix(email, "guest.")
-		local = strings.TrimSuffix(local, "@protonmail.com")
-		for _, c := range local {
-			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
-				t.Errorf("unexpected character %q in local part %q", string(c), local)
-			}
+func TestParseFormPreservesHiddenFieldsAndRelativeAction(t *testing.T) {
+	action, fields := parseForm(`<form action="../accept?source=portal" method="post">
+		<input type="hidden" name="csrf" value="token&amp;fresh">
+		<input type="hidden" name="empty" value="">
+		<input type="submit" value="Accept terms">
+	</form>`, "http://portal.example/nested/login")
+	if action != "http://portal.example/accept?source=portal" {
+		t.Fatalf("action = %q", action)
+	}
+	if len(fields) != 2 || fields[0].Value != "token&fresh" || fields[1].Name != "empty" {
+		t.Fatalf("hidden fields not preserved: %#v", fields)
+	}
+}
+
+func TestResolveURLRejectsArbitrarySchemes(t *testing.T) {
+	for _, target := range []string{"javascript:alert(1)", "data:text/html,x", "file:///tmp/x", "//example.com/relative-host"} {
+		if got := resolveURL("https://portal.example/login", target); target != "//example.com/relative-host" && got != "" {
+			t.Errorf("resolveURL accepted %q as %q", target, got)
 		}
 	}
-}
-
-func TestClassifyForm_ClickThrough(t *testing.T) {
-	html := `<form><input type="checkbox" name="accept">I agree to <b>terms</b></input><input type="submit" value="Connect"></form>`
-	fields := []formField{
-		{Name: "accept", Type: "checkbox"},
-	}
-	result := classifyForm(html, fields)
-	if result != "click_through" {
-		t.Errorf("classifyForm = %q, want click_through", result)
+	if got := resolveURL("https://portal.example/login", "//example.com/free"); got != "https://example.com/free" {
+		t.Fatalf("safe scheme-relative URL = %q", got)
 	}
 }
 
-func TestClassifyForm_Email(t *testing.T) {
-	html := `<form><input type="email" name="email" placeholder="your@email.com"><input type="submit"></form>`
-	fields := []formField{
-		{Name: "email", Type: "email"},
-	}
-	result := classifyForm(html, fields)
-	if result != "email" {
-		t.Errorf("classifyForm = %q, want email", result)
-	}
-}
-
-func TestClassifyForm_EmailByName(t *testing.T) {
-	html := `<form><input name="email" type="text"><input type="submit"></form>`
-	fields := []formField{
-		{Name: "email", Type: "text"},
-	}
-	result := classifyForm(html, fields)
-	if result != "email" {
-		t.Errorf("classifyForm = %q, want email", result)
-	}
-}
-
-func TestClassifyForm_RoomNumber(t *testing.T) {
-	html := `<form><label>Room Number</label><input type="text" name="room_no"><input type="submit"></form>`
-	fields := []formField{
-		{Name: "room_no", Type: "text"},
-	}
-	result := classifyForm(html, fields)
-	if result != "room_number" {
-		t.Errorf("classifyForm = %q, want room_number", result)
-	}
-}
-
-func TestClassifyForm_AccessCode(t *testing.T) {
-	html := `<form><label>Access Code</label><input type="text" name="code"></form>`
-	result := classifyForm(html, []formField{{Name: "code", Type: "text"}})
-	if result != "room_number" {
-		t.Errorf("classifyForm = %q, want room_number", result)
-	}
-}
-
-func TestClassifyForm_Voucher(t *testing.T) {
-	html := `<form><label>Enter your voucher</label><input type="text" name="v"></form>`
-	result := classifyForm(html, []formField{{Name: "v", Type: "text"}})
-	if result != "room_number" {
-		t.Errorf("classifyForm = %q, want room_number", result)
-	}
-}
-
-func TestClassifyForm_Social(t *testing.T) {
-	html := `<a href="https://accounts.google.com/oauth">Sign in with Google</a>`
-	result := classifyForm(html, nil)
-	if result != "social" {
-		t.Errorf("classifyForm = %q, want social", result)
-	}
-}
-
-func TestClassifyForm_FacebookLogin(t *testing.T) {
-	html := `<a href="https://facebook.com/dialog/oauth">Login with Facebook</a>`
-	result := classifyForm(html, nil)
-	if result != "social" {
-		t.Errorf("classifyForm = %q, want social", result)
-	}
-}
-
-func TestClassifyForm_Unknown(t *testing.T) {
-	html := `<div>Welcome to the network</div>`
-	result := classifyForm(html, nil)
-	if result != "unknown" {
-		t.Errorf("classifyForm = %q, want unknown", result)
-	}
-}
-
-func TestClassifyForm_FieldsOnlyClickThrough(t *testing.T) {
-	// Has fields but no terms/email/room/social patterns => click_through
-	html := `<form><input type="hidden" name="token" value="x"></form>`
-	fields := []formField{{Name: "token", Type: "hidden", Value: "x"}}
-	result := classifyForm(html, fields)
-	if result != "click_through" {
-		t.Errorf("classifyForm = %q, want click_through", result)
-	}
-}
-
-func TestClassifyForm_Priority(t *testing.T) {
-	// Social takes priority over email.
-	html := `<form><input type="email" name="email"><a href="https://accounts.google.com/o">Google</a></form>`
-	fields := []formField{{Name: "email", Type: "email"}}
-	result := classifyForm(html, fields)
-	if result != "social" {
-		t.Errorf("classifyForm = %q, want social (social > email priority)", result)
-	}
-}
-
-func TestParseForm(t *testing.T) {
-	html := `<form action="/login" method="post">
-		<input type="hidden" name="token" value="abc123">
-		<input type="email" name="email">
-		<input type="submit" value="Go">
-	</form>`
-
-	action, fields := parseForm(html, "http://portal.example.com/page")
-	if action != "http://portal.example.com/login" {
-		t.Errorf("action = %q, want http://portal.example.com/login", action)
-	}
-	// The submit input has no name attribute, so only token and email are captured.
-	if len(fields) != 2 {
-		t.Fatalf("got %d fields, want 2", len(fields))
-	}
-
-	// Check hidden field.
-	found := false
-	for _, f := range fields {
-		if f.Name == "token" && f.Value == "abc123" && f.Type == "hidden" {
-			found = true
-		}
-	}
-	if !found {
-		t.Error("hidden field 'token' not found")
-	}
-}
-
-func TestParseForm_NoAction(t *testing.T) {
-	html := `<form method="post"><input type="text" name="user"></form>`
-	action, fields := parseForm(html, "http://example.com/captive")
-	if action != "http://example.com/captive" {
-		t.Errorf("action = %q, want base URL when no action attr", action)
-	}
-	if len(fields) != 1 || fields[0].Name != "user" {
-		t.Errorf("fields = %v, want [{user text }]", fields)
-	}
-}
-
-func TestParseForm_AbsoluteAction(t *testing.T) {
-	html := `<form action="https://auth.example.com/submit"><input type="hidden" name="k" value="v"></form>`
-	action, _ := parseForm(html, "http://portal.example.com/page")
-	if action != "https://auth.example.com/submit" {
-		t.Errorf("action = %q, want https://auth.example.com/submit", action)
-	}
-}
-
-func TestParseForm_MultipleInputs(t *testing.T) {
-	html := `<form action="/go">
-		<input type="hidden" name="csrf" value="tok1">
-		<input type="email" name="email">
-		<input type="checkbox" name="terms">
-		<input type="text" name="name" value="Guest">
-	</form>`
-	_, fields := parseForm(html, "http://example.com")
-	if len(fields) != 4 {
-		t.Fatalf("got %d fields, want 4", len(fields))
-	}
-	names := make(map[string]bool)
-	for _, f := range fields {
-		names[f.Name] = true
-	}
-	for _, want := range []string{"csrf", "email", "terms", "name"} {
-		if !names[want] {
-			t.Errorf("missing field %q", want)
-		}
-	}
-}
-
-func TestParseForm_NoInputs(t *testing.T) {
-	html := `<div>No form here</div>`
-	action, fields := parseForm(html, "http://example.com")
-	if action != "http://example.com" {
-		t.Errorf("action = %q, want base URL", action)
-	}
-	if len(fields) != 0 {
-		t.Errorf("got %d fields, want 0", len(fields))
-	}
-}
-
-func TestParseForm_InputWithoutName(t *testing.T) {
-	html := `<form action="/go"><input type="submit" value="Go"><input type="hidden" name="tok" value="x"></form>`
-	_, fields := parseForm(html, "http://example.com")
-	// submit has no name, only tok should appear
-	if len(fields) != 1 {
-		t.Fatalf("got %d fields, want 1 (submit without name skipped)", len(fields))
-	}
-	if fields[0].Name != "tok" {
-		t.Errorf("field name = %q, want tok", fields[0].Name)
-	}
-}
-
-func TestResolveURL(t *testing.T) {
+func TestAutoLoginConsentGating(t *testing.T) {
 	tests := []struct {
-		base, ref, want string
+		name    string
+		body    string
+		options Options
 	}{
-		{"http://portal.example.com/page", "/login", "http://portal.example.com/login"},
-		{"http://portal.example.com/page", "https://other.com/auth", "https://other.com/auth"},
-		{"http://portal.example.com/dir/page", "submit.php", "http://portal.example.com/dir/submit.php"},
-		{"http://portal.example.com", "http://portal.example.com", "http://portal.example.com"},
-		{"http://portal.example.com/a/b/c", "../d", "http://portal.example.com/a/d"},
+		{name: "default terms", body: termsForm, options: Options{}},
+		{name: "registration alone does not accept terms", body: emailTermsForm, options: Options{AutoRegister: true}},
+		{name: "default registration", body: emailForm, options: Options{}},
+		{name: "terms alone does not register", body: emailForm, options: Options{AutoAcceptTerms: true}},
 	}
-
 	for _, tt := range tests {
-		got := resolveURL(tt.base, tt.ref)
-		if got != tt.want {
-			t.Errorf("resolveURL(%q, %q) = %q, want %q", tt.base, tt.ref, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			var posts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					posts.Add(1)
+					return
+				}
+				fmt.Fprint(w, tt.body)
+			}))
+			defer server.Close()
+
+			result, err := autoLogin(server.URL, tt.options, func() bool {
+				t.Fatal("verification must not run without a submission")
+				return false
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Success || posts.Load() != 0 {
+				t.Fatalf("result = %#v, posts = %d", result, posts.Load())
+			}
+		})
 	}
 }
 
-func TestResolveURL_InvalidBase(t *testing.T) {
-	// With an unparseable base, ref is returned as-is.
-	got := resolveURL("://bad", "/path")
-	if got != "/path" {
-		t.Errorf("resolveURL with bad base = %q, want /path", got)
-	}
-}
-
-func TestAutoLogin_EmptyURL(t *testing.T) {
-	result, err := AutoLogin("")
-	if err != nil {
-		t.Fatalf("AutoLogin('') error = %v", err)
-	}
-	if result.Method != "manual" {
-		t.Errorf("method = %q, want manual", result.Method)
-	}
-	if result.Details != "no portal URL" {
-		t.Errorf("details = %q, want 'no portal URL'", result.Details)
-	}
-}
-
-func TestAutoLogin_RoomNumberPortal(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<html><body>
-			<form action="/auth" method="post">
-				<label>Room Number</label>
-				<input type="text" name="room_no">
-				<input type="submit" value="Login">
-			</form>
-		</body></html>`)
-	}))
-	defer ts.Close()
-
-	result, err := AutoLogin(ts.URL)
-	if err != nil {
-		t.Fatalf("AutoLogin error = %v", err)
-	}
-	if result.Method != "room_number" {
-		t.Errorf("method = %q, want room_number", result.Method)
-	}
-	if !strings.Contains(result.Details, "room number") {
-		t.Errorf("details = %q, should mention room number", result.Details)
-	}
-}
-
-func TestAutoLogin_SocialPortal(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<html><body>
-			<a href="https://accounts.google.com/oauth">Sign in with Google</a>
-		</body></html>`)
-	}))
-	defer ts.Close()
-
-	result, err := AutoLogin(ts.URL)
-	if err != nil {
-		t.Fatalf("AutoLogin error = %v", err)
-	}
-	if result.Method != "social" {
-		t.Errorf("method = %q, want social", result.Method)
-	}
-	if !strings.Contains(result.Details, "social login") {
-		t.Errorf("details = %q, should mention social login", result.Details)
-	}
-}
-
-func TestAutoLogin_UnknownPortal(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<html><body><p>Welcome</p></body></html>`)
-	}))
-	defer ts.Close()
-
-	result, err := AutoLogin(ts.URL)
-	if err != nil {
-		t.Fatalf("AutoLogin error = %v", err)
-	}
-	if result.Method != "manual" {
-		t.Errorf("method = %q, want manual", result.Method)
-	}
-}
-
-func TestAutoLogin_ClickThroughPortal(t *testing.T) {
-	submitted := false
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "POST" {
-			submitted = true
-			w.WriteHeader(http.StatusOK)
+func TestAutoLoginHiddenFieldsAndVerifiedSuccess(t *testing.T) {
+	var verifyCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `<form action="/accept" method="post">
+				<input type="hidden" name="csrf" value="fresh-token">
+				<input type="hidden" name="empty" value="">
+				<input type="checkbox" name="terms" value="accepted">
+				<p>Accept terms and conditions for free internet access</p>
+				<input type="submit" name="connect" value="Connect">
+			</form>`)
 			return
 		}
-		fmt.Fprint(w, `<html><body>
-			<form action="/accept" method="post">
-				<input type="hidden" name="token" value="abc">
-				<p>I accept the terms and conditions</p>
-				<input type="submit" name="accept" value="Connect">
-			</form>
-		</body></html>`)
-	}))
-	defer ts.Close()
-
-	result, err := AutoLogin(ts.URL)
-	if err != nil {
-		t.Fatalf("AutoLogin error = %v", err)
-	}
-	if result.Method != "click_through" {
-		t.Errorf("method = %q, want click_through", result.Method)
-	}
-	if !submitted {
-		t.Error("form was not submitted")
-	}
-}
-
-func TestAutoLogin_EmailPortal(t *testing.T) {
-	var postedEmail string
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "POST" {
-			r.ParseForm()
-			postedEmail = r.FormValue("email")
-			w.WriteHeader(http.StatusOK)
+		if r.URL.Path != "/accept" || r.FormValue("csrf") != "fresh-token" || r.FormValue("terms") != "accepted" || r.FormValue("connect") != "Connect" {
+			http.Error(w, "bad form", http.StatusBadRequest)
 			return
 		}
-		fmt.Fprint(w, `<html><body>
-			<form action="/register" method="post">
-				<input type="email" name="email" placeholder="your@email.com">
-				<input type="checkbox" name="terms">
-				<input type="submit" value="Register">
-			</form>
-		</body></html>`)
+		if _, present := r.Form["empty"]; !present {
+			http.Error(w, "empty hidden field omitted", http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, "done")
 	}))
-	defer ts.Close()
+	defer server.Close()
 
-	result, err := AutoLogin(ts.URL)
-	if err != nil {
-		t.Fatalf("AutoLogin error = %v", err)
-	}
-	if result.Method != "email" {
-		t.Errorf("method = %q, want email", result.Method)
-	}
-	if !strings.HasSuffix(postedEmail, "@protonmail.com") {
-		t.Errorf("posted email = %q, want *@protonmail.com", postedEmail)
-	}
-}
-
-func TestAutoLogin_InvalidURL(t *testing.T) {
-	// Use a server that immediately closes connections.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	// Close it so connections fail fast.
-	ts.Close()
-
-	_, err := AutoLogin(ts.URL)
-	if err == nil {
-		t.Error("expected error for unreachable URL")
-	}
-}
-
-func TestAutoLogin_ServerError(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer ts.Close()
-
-	// Server returns 500 with empty body => unknown portal => manual
-	result, err := AutoLogin(ts.URL)
-	if err != nil {
-		t.Fatalf("AutoLogin error = %v", err)
-	}
-	if result.Method != "manual" {
-		t.Errorf("method = %q, want manual for empty body", result.Method)
-	}
-}
-
-func TestAutoLogin_RedirectChain(t *testing.T) {
-	mux := http.NewServeMux()
-	ts := httptest.NewServer(mux)
-	defer ts.Close()
-
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/portal", http.StatusFound)
+	result, err := autoLogin(server.URL, Options{AutoAcceptTerms: true}, func() bool {
+		verifyCalls.Add(1)
+		return true
 	})
-	mux.HandleFunc("/portal", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<html><form action="/auth"><label>Room Number</label><input name="room"></form></html>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Success || result.Method != "click_through" || verifyCalls.Load() != 1 {
+		t.Fatalf("result = %#v, verify calls = %d", result, verifyCalls.Load())
+	}
+}
+
+func TestAutoLoginFreshTokenAcrossSteps(t *testing.T) {
+	var posts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, tokenForm("first"))
+			return
+		}
+		step := posts.Add(1)
+		switch step {
+		case 1:
+			if r.FormValue("token") != "first" {
+				http.Error(w, "first token missing", http.StatusBadRequest)
+				return
+			}
+			fmt.Fprint(w, tokenForm("second"))
+		case 2:
+			if r.FormValue("token") != "second" {
+				http.Error(w, "fresh token missing", http.StatusBadRequest)
+				return
+			}
+			fmt.Fprint(w, "done")
+		default:
+			http.Error(w, "unbounded portal loop", http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+
+	result, err := autoLogin(server.URL, Options{AutoAcceptTerms: true}, func() bool {
+		return posts.Load() == 2
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Success || posts.Load() != 2 {
+		t.Fatalf("result = %#v, posts = %d", result, posts.Load())
+	}
+}
+
+func TestAutoLoginRegistrationRequiresBothConsents(t *testing.T) {
+	var registered atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, emailTermsForm)
+			return
+		}
+		if !strings.HasSuffix(r.FormValue("email"), "@protonmail.com") || r.FormValue("terms") != "on" {
+			http.Error(w, "invalid registration", http.StatusBadRequest)
+			return
+		}
+		registered.Store(true)
+	}))
+	defer server.Close()
+
+	result, err := autoLogin(server.URL, Options{AutoAcceptTerms: true, AutoRegister: true}, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Success || result.Method != "email" || !registered.Load() {
+		t.Fatalf("result = %#v, registered = %v", result, registered.Load())
+	}
+}
+
+func TestAutoLoginUnsupportedPortalHasNoSideEffects(t *testing.T) {
+	tests := map[string]string{
+		"payment":                   `<form method="post"><input name="card_number"><button>Pay and connect</button></form>`,
+		"captcha":                   `<form method="post"><div class="g-recaptcha">CAPTCHA</div><button>Continue</button></form>`,
+		"otp":                       `<form method="post"><input name="one_time_code" autocomplete="one-time-code"><button>Continue</button></form>`,
+		"sso":                       `<a href="https://accounts.google.com/oauth">Sign in with Google</a>`,
+		"password":                  `<form method="post"><input type="password" name="password"><button>Connect</button></form>`,
+		"password named like email": `<form method="post"><input type="password" name="email_password"><button>Connect</button></form>`,
+	}
+	for name, body := range tests {
+		t.Run(name, func(t *testing.T) {
+			var posts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					posts.Add(1)
+					return
+				}
+				fmt.Fprint(w, body)
+			}))
+			defer server.Close()
+
+			result, err := autoLogin(server.URL, Options{AutoAcceptTerms: true, AutoRegister: true}, func() bool { return true })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Success || posts.Load() != 0 {
+				t.Fatalf("result = %#v, posts = %d", result, posts.Load())
+			}
+		})
+	}
+}
+
+func TestAutoLoginFreeLinkMustBeUnambiguous(t *testing.T) {
+	t.Run("unique free trial link", func(t *testing.T) {
+		var clicks atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/free" {
+				clicks.Add(1)
+				return
+			}
+			fmt.Fprint(w, `<a href="/free">Start free trial</a>`)
+		}))
+		defer server.Close()
+
+		result, err := autoLogin(server.URL, Options{AutoAcceptTerms: true}, func() bool { return true })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.Success || result.Method != "free_link" || clicks.Load() != 1 {
+			t.Fatalf("result = %#v, clicks = %d", result, clicks.Load())
+		}
 	})
 
-	result, err := AutoLogin(ts.URL)
-	if err != nil {
-		t.Fatalf("AutoLogin error = %v", err)
-	}
-	if result.Method != "room_number" {
-		t.Errorf("method = %q, want room_number after redirect", result.Method)
-	}
+	t.Run("ambiguous links", func(t *testing.T) {
+		var clicks atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				clicks.Add(1)
+				return
+			}
+			fmt.Fprint(w, `<a href="/one">Free trial</a><a href="/two">Free internet access</a>`)
+		}))
+		defer server.Close()
+
+		result, err := autoLogin(server.URL, Options{AutoAcceptTerms: true}, func() bool { return true })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Success || clicks.Load() != 0 {
+			t.Fatalf("result = %#v, clicks = %d", result, clicks.Load())
+		}
+	})
 }
 
-func TestVerify_Success(t *testing.T) {
-	// Mock the connectivity check endpoint returning 204.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
+func TestAutoLoginDoesNotReportSuccessWithoutVerification(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, termsForm)
+		}
 	}))
-	defer ts.Close()
-	// We cannot easily inject the URL into Verify() since it's hardcoded,
-	// but we can at least verify the function does not panic.
-	// The real connectivity check will fail in test env, returning false.
-	result := Verify()
-	// In a test environment without actual internet, this should return false.
-	_ = result // just verify no panic
+	defer server.Close()
+
+	result, err := autoLogin(server.URL, Options{AutoAcceptTerms: true}, func() bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Success {
+		t.Fatalf("unverified portal reported success: %#v", result)
+	}
 }
 
-func TestLoginResult_Fields(t *testing.T) {
-	r := &LoginResult{
-		Success: true,
-		Method:  "click_through",
-		Details: "accepted terms",
+func TestAutoLoginRejectsNonHTTPURL(t *testing.T) {
+	if _, err := AutoLogin("file:///tmp/portal.html"); err == nil {
+		t.Fatal("expected non-HTTP URL to be rejected")
 	}
-	if !r.Success {
-		t.Error("Success should be true")
+}
+
+func TestAutoLoginLimitsResponseSize(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, strings.Repeat("x", maxResponseBytes+1))
+	}))
+	defer server.Close()
+	if _, err := AutoLogin(server.URL); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("expected response-size error, got %v", err)
 	}
-	if r.Method != "click_through" {
-		t.Errorf("Method = %q", r.Method)
-	}
-	if r.Details != "accepted terms" {
-		t.Errorf("Details = %q", r.Details)
-	}
+}
+
+const termsForm = `<form action="/accept" method="post">
+	<input type="hidden" name="token" value="fresh">
+	<input type="checkbox" name="terms">
+	<p>Accept terms and conditions for free internet access</p>
+	<input type="submit" value="Connect">
+</form>`
+
+const emailForm = `<form action="/register" method="post">
+	<input type="email" name="email">
+	<input type="submit" value="Register">
+</form>`
+
+const emailTermsForm = `<form action="/register" method="post">
+	<input type="hidden" name="token" value="registration-token">
+	<input type="email" name="email">
+	<input type="checkbox" name="terms">
+	<p>Accept terms and conditions</p>
+	<input type="submit" value="Register">
+</form>`
+
+func tokenForm(token string) string {
+	return fmt.Sprintf(`<form action="/accept" method="post">
+		<input type="hidden" name="token" value=%q>
+		<p>Accept terms and conditions for free access</p>
+		<input type="submit" value="Continue">
+	</form>`, token)
 }

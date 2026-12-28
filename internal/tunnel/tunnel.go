@@ -448,18 +448,9 @@ func StartDoHTunnel(localPort int, dohServer string, timeout time.Duration) (*Ha
 		}
 	}
 
-	// Strategy 3: auto-download cloudflared
-	cfPath, err := toolchain.DownloadTool("cloudflared")
-	if err == nil {
-		h, err := tryCloudflaredDoH(cfPath, localPort, dohServer, timeout)
-		if err == nil {
-			return h, nil
-		}
-	}
-
 	return nil, &toolchain.ToolNotFoundError{
 		Tool:        "cloudflared or dnscrypt-proxy",
-		InstallHint: "brew install cloudflared  OR  brew install dnscrypt-proxy",
+		InstallHint: "install while online with nowifi tools -d or your package manager; no runtime download is attempted",
 	}
 }
 

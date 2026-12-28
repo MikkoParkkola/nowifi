@@ -140,14 +140,6 @@ var tunnelCandidatePorts = []int{
 	3478, 3479,
 }
 
-// ProbeAll runs all probes to enumerate what is open pre-authentication.
-//
-// In stealth mode, probes are run sequentially with randomized jitter between them.
-// In fast mode, probes run with minimal delay.
-func ProbeAll(iface string, stealth bool, tunnelServerIP string) *ProbeResults {
-	return ProbeAllWithProgress(context.Background(), iface, stealth, tunnelServerIP, nil)
-}
-
 // ProgressFunc is called before each probe (done=false) and after it
 // (done=true, with open reporting the result).
 type ProgressFunc func(name string, done, open bool)
@@ -223,6 +215,10 @@ func ProbeAllWithProgress(ctx context.Context, iface string, stealth bool, tunne
 // a UDP connection to each resolver on port 53 and sending a minimal
 // DNS query.
 func ProbeDNS(stealth bool) DnsProbeResult {
+	return probeDNS(context.Background(), stealth)
+}
+
+func probeDNS(ctx context.Context, stealth bool) DnsProbeResult {
 	result := DnsProbeResult{}
 
 	resolvers := []struct {
@@ -237,10 +233,10 @@ func ProbeDNS(stealth bool) DnsProbeResult {
 	testDomain := "example.com"
 
 	for _, r := range resolvers {
-		stealthSleep(stealth, 200, 800)
+		stealthSleepContext(ctx, stealth, 200, 800)
 
 		// Try a simple DNS lookup via this resolver by connecting to it.
-		resolved := tryDNSResolve(r.IP, testDomain)
+		resolved := tryDNSResolveContext(ctx, r.IP, testDomain)
 		if resolved != "" {
 			result.Resolvers = append(result.Resolvers, ResolverResult{
 				IP:       r.IP,
@@ -266,14 +262,20 @@ func ProbeDNS(stealth bool) DnsProbeResult {
 // tryDNSResolve attempts to resolve a domain using a specific DNS resolver
 // by sending a raw DNS query packet over UDP.
 func tryDNSResolve(resolverIP, domain string) string {
-	conn, err := dialWithTimeout(context.Background(), "udp", resolverIP+":53", 5*time.Second)
+	return tryDNSResolveContext(context.Background(), resolverIP, domain)
+}
+
+func tryDNSResolveContext(ctx context.Context, resolverIP, domain string) string {
+	conn, err := dialWithTimeout(ctx, "udp", resolverIP+":53", 5*time.Second)
 	if err != nil {
 		return ""
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if !setConnectionDeadline(ctx, conn, 5*time.Second) {
 		return ""
 	}
+	stop := interruptConnectionOnCancel(ctx, conn)
+	defer stop()
 
 	// Build a minimal DNS query for A record.
 	query := buildDNSQuery(domain)
@@ -401,6 +403,10 @@ func dialWithTimeout(ctx context.Context, network, address string, timeout time.
 
 // ProbeICMP tests if ICMP (ping) reaches external hosts.
 func ProbeICMP(stealth bool) IcmpProbeResult {
+	return probeICMP(context.Background(), stealth)
+}
+
+func probeICMP(ctx context.Context, stealth bool) IcmpProbeResult {
 	result := IcmpProbeResult{}
 
 	targets := []struct {
@@ -412,10 +418,10 @@ func ProbeICMP(stealth bool) IcmpProbeResult {
 	}
 
 	for _, t := range targets {
-		stealthSleep(stealth, 300, 800)
+		stealthSleepContext(ctx, stealth, 300, 800)
 
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		cmd := exec.CommandContext(ctx, "ping", "-c", "1", "-W", "3", t.IP)
+		pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		cmd := exec.CommandContext(pingCtx, "ping", "-c", "1", "-W", "3", t.IP)
 		err := cmd.Run()
 		cancel()
 
@@ -436,6 +442,10 @@ func ProbeICMP(stealth bool) IcmpProbeResult {
 
 // ProbeIPv6 tests if IPv6 traffic bypasses the portal.
 func ProbeIPv6(iface string) Ipv6ProbeResult {
+	return probeIPv6(context.Background(), iface)
+}
+
+func probeIPv6(ctx context.Context, iface string) Ipv6ProbeResult {
 	result := Ipv6ProbeResult{}
 
 	// Check for a global IPv6 address via net.InterfaceByName.
@@ -457,7 +467,7 @@ func ProbeIPv6(iface string) Ipv6ProbeResult {
 	}
 
 	for _, t := range ipv6Targets {
-		conn, err := dialWithTimeout(context.Background(), "tcp6",
+		conn, err := dialWithTimeout(ctx, "tcp6",
 			fmt.Sprintf("[%s]:%d", t.Addr, t.Port), 5*time.Second)
 		if err == nil {
 			conn.Close()
@@ -469,7 +479,7 @@ func ProbeIPv6(iface string) Ipv6ProbeResult {
 
 	// Fallback: try HTTP over IPv6.
 	client := &http.Client{Timeout: 5 * time.Second}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://ipv6.google.com", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://ipv6.google.com", nil)
 	if err != nil {
 		result.Details = fmt.Sprintf("IPv6 address %s present but no external connectivity", ipv6Addr)
 		return result
@@ -520,6 +530,10 @@ func getGlobalIPv6(iface string) string {
 
 // ProbeHTTPS tests if HTTPS to a specific URL works.
 func ProbeHTTPS(targetURL, label string) HttpsProbeResult {
+	return probeHTTPS(context.Background(), targetURL, label)
+}
+
+func probeHTTPS(ctx context.Context, targetURL, label string) HttpsProbeResult {
 	result := HttpsProbeResult{URL: targetURL}
 
 	client := &http.Client{
@@ -529,7 +543,7 @@ func ProbeHTTPS(targetURL, label string) HttpsProbeResult {
 		},
 	}
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, targetURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		result.Details = fmt.Sprintf("%s: connection failed (%s)", labelOrURL(label, targetURL), err)
 		return result
@@ -608,6 +622,10 @@ var whitelistTargets = []struct {
 // ProbeWhitelists tests commonly whitelisted domains for pre-auth access.
 // Probes are executed concurrently with a shorter per-request timeout for speed.
 func ProbeWhitelists(stealth bool) []WhitelistResult {
+	return probeWhitelists(context.Background(), stealth)
+}
+
+func probeWhitelists(ctx context.Context, stealth bool) []WhitelistResult {
 	// Shorter timeout for parallel probes — 3s per request instead of 8s.
 	// Total time: ~5s for all whitelist targets vs. 25-200s sequential.
 	client := &http.Client{Timeout: 3 * time.Second}
@@ -624,7 +642,7 @@ func ProbeWhitelists(stealth bool) []WhitelistResult {
 			defer wg.Done()
 			wr := WhitelistResult{Domain: target.Domain}
 
-			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target.URL, nil)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.URL, nil)
 			if err != nil {
 				wr.Details = "Invalid request URL"
 				results[idx] = wr
@@ -703,6 +721,10 @@ func hostFromURL(rawURL string) string {
 // Stealth mode uses randomized port order, parallel batches of 4 with jitter,
 // and short timeouts. Fast mode uses batches of 8 with no jitter.
 func ProbePorts(targetIP string, stealth bool) []PortProbeResult {
+	return probePorts(context.Background(), targetIP, stealth)
+}
+
+func probePorts(ctx context.Context, targetIP string, stealth bool) []PortProbeResult {
 	ports := make([]int, len(tunnelCandidatePorts))
 	copy(ports, tunnelCandidatePorts)
 	shufflePorts(ports)
@@ -723,10 +745,10 @@ func ProbePorts(targetIP string, stealth bool) []PortProbeResult {
 			end = len(ports)
 		}
 		batch := ports[i:end]
-		results = append(results, probeBatch(batch, targetIP, timeout)...)
+		results = append(results, probeBatchContext(ctx, batch, targetIP, timeout)...)
 
 		if stealth && end < len(ports) {
-			stealthSleep(true, 100, 400)
+			stealthSleepContext(ctx, true, 100, 400)
 		}
 	}
 
@@ -738,6 +760,10 @@ func ProbePorts(targetIP string, stealth bool) []PortProbeResult {
 
 // probeBatch probes a batch of TCP ports in parallel using goroutines.
 func probeBatch(ports []int, targetIP string, timeout time.Duration) []PortProbeResult {
+	return probeBatchContext(context.Background(), ports, targetIP, timeout)
+}
+
+func probeBatchContext(ctx context.Context, ports []int, targetIP string, timeout time.Duration) []PortProbeResult {
 	results := make([]PortProbeResult, len(ports))
 	var wg sync.WaitGroup
 
@@ -756,7 +782,7 @@ func probeBatch(ports []int, targetIP string, timeout time.Duration) []PortProbe
 			}
 
 			addr := net.JoinHostPort(targetIP, fmt.Sprintf("%d", p))
-			conn, err := dialWithTimeout(context.Background(), "tcp", addr, timeout)
+			conn, err := dialWithTimeout(ctx, "tcp", addr, timeout)
 			if err == nil {
 				conn.Close()
 				pr.IsOpen = true
@@ -775,11 +801,15 @@ func probeBatch(ports []int, targetIP string, timeout time.Duration) []PortProbe
 
 // ProbeQUIC tests if UDP/443 (QUIC/HTTP3) passes through the portal.
 func ProbeQUIC(targetIP string, stealth bool) PortProbeResult {
+	return probeQUIC(context.Background(), targetIP, stealth)
+}
+
+func probeQUIC(ctx context.Context, targetIP string, stealth bool) PortProbeResult {
 	result := PortProbeResult{Port: 443, Protocol: "udp", Service: "QUIC/HTTP3"}
 
-	stealthSleep(stealth, 100, 300)
+	stealthSleepContext(ctx, stealth, 100, 300)
 
-	if probeUDPPort(targetIP, 443, 2*time.Second) {
+	if probeUDPPortContext(ctx, targetIP, 443, 2*time.Second) {
 		result.IsOpen = true
 		result.Details = fmt.Sprintf("UDP/443 (QUIC) open to %s", targetIP)
 	} else {
@@ -790,21 +820,25 @@ func ProbeQUIC(targetIP string, stealth bool) PortProbeResult {
 
 // ProbeNTP tests if NTP (UDP/123) reaches external NTP servers.
 func ProbeNTP(stealth bool) PortProbeResult {
+	return probeNTP(context.Background(), stealth)
+}
+
+func probeNTP(ctx context.Context, stealth bool) PortProbeResult {
 	result := PortProbeResult{Port: 123, Protocol: "udp", Service: "NTP"}
 
 	ntpServers := []string{"pool.ntp.org", "time.google.com", "time.cloudflare.com"}
 
 	for _, server := range ntpServers {
-		stealthSleep(stealth, 100, 300)
+		stealthSleepContext(ctx, stealth, 100, 300)
 
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		ips, err := net.DefaultResolver.LookupHost(ctx, server)
+		lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		ips, err := net.DefaultResolver.LookupHost(lookupCtx, server)
 		cancel()
 		if err != nil || len(ips) == 0 {
 			continue
 		}
 
-		if probeUDPPort(ips[0], 123, 2*time.Second) {
+		if probeUDPPortContext(ctx, ips[0], 123, 2*time.Second) {
 			result.IsOpen = true
 			result.Details = fmt.Sprintf("NTP open to %s (%s)", server, ips[0])
 			return result
@@ -817,6 +851,10 @@ func ProbeNTP(stealth bool) PortProbeResult {
 
 // ProbeDoH tests if DNS-over-HTTPS endpoints are reachable.
 func ProbeDoH(stealth bool) PortProbeResult {
+	return probeDoH(context.Background(), stealth)
+}
+
+func probeDoH(ctx context.Context, stealth bool) PortProbeResult {
 	result := PortProbeResult{Port: 443, Protocol: "doh", Service: "DNS-over-HTTPS"}
 
 	endpoints := []struct {
@@ -830,9 +868,9 @@ func ProbeDoH(stealth bool) PortProbeResult {
 	client := &http.Client{Timeout: 5 * time.Second}
 
 	for _, ep := range endpoints {
-		stealthSleep(stealth, 100, 300)
+		stealthSleepContext(ctx, stealth, 100, 300)
 
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, ep.URL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.URL, nil)
 		if err != nil {
 			continue
 		}
@@ -857,14 +895,20 @@ func ProbeDoH(stealth bool) PortProbeResult {
 
 // probeUDPPort sends a protocol-appropriate packet and checks for a response.
 func probeUDPPort(targetIP string, port int, timeout time.Duration) bool {
-	conn, err := dialWithTimeout(context.Background(), "udp", net.JoinHostPort(targetIP, fmt.Sprintf("%d", port)), timeout)
+	return probeUDPPortContext(context.Background(), targetIP, port, timeout)
+}
+
+func probeUDPPortContext(ctx context.Context, targetIP string, port int, timeout time.Duration) bool {
+	conn, err := dialWithTimeout(ctx, "udp", net.JoinHostPort(targetIP, fmt.Sprintf("%d", port)), timeout)
 	if err != nil {
 		return false
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+	if !setConnectionDeadline(ctx, conn, timeout) {
 		return false
 	}
+	stop := interruptConnectionOnCancel(ctx, conn)
+	defer stop()
 
 	var probe []byte
 	switch port {
@@ -902,10 +946,14 @@ func probeUDPPort(targetIP string, port int, timeout time.Duration) bool {
 // It first tries a DNS beacon to get the server's port list, then falls back
 // to a tiered priority scan with early exit once a usable port is found.
 func ProbeTunnelServer(serverIP string, stealth bool) []PortProbeResult {
+	return probeTunnelServer(context.Background(), serverIP, stealth)
+}
+
+func probeTunnelServer(ctx context.Context, serverIP string, stealth bool) []PortProbeResult {
 	// Phase 1: DNS beacon.
-	beaconPorts := tryDNSBeacon(serverIP)
+	beaconPorts := tryDNSBeaconContext(ctx, serverIP)
 	if len(beaconPorts) > 0 {
-		results := probeBatch(beaconPorts, serverIP, 2*time.Second)
+		results := probeBatchContext(ctx, beaconPorts, serverIP, 2*time.Second)
 		hasOpen := false
 		for _, r := range results {
 			if r.IsOpen {
@@ -942,7 +990,7 @@ func ProbeTunnelServer(serverIP string, stealth bool) []PortProbeResult {
 			end = len(priorityPorts)
 		}
 		batch := priorityPorts[i:end]
-		batchResults := probeBatch(batch, serverIP, 1500*time.Millisecond)
+		batchResults := probeBatchContext(ctx, batch, serverIP, 1500*time.Millisecond)
 		results = append(results, batchResults...)
 
 		// Early exit: found at least one open port.
@@ -960,12 +1008,12 @@ func ProbeTunnelServer(serverIP string, stealth bool) []PortProbeResult {
 				nextEnd = len(priorityPorts)
 			}
 			if end < nextEnd {
-				results = append(results, probeBatch(priorityPorts[end:nextEnd], serverIP, 1500*time.Millisecond)...)
+				results = append(results, probeBatchContext(ctx, priorityPorts[end:nextEnd], serverIP, 1500*time.Millisecond)...)
 			}
 			break
 		}
 
-		stealthSleep(stealth, 100, 300)
+		stealthSleepContext(ctx, stealth, 100, 300)
 	}
 
 	sort.Slice(results, func(i, j int) bool {
@@ -977,33 +1025,41 @@ func ProbeTunnelServer(serverIP string, stealth bool) []PortProbeResult {
 // tryDNSBeacon attempts to get the tunnel server's available ports via a
 // DNS TXT record. Returns the list of ports if found, nil otherwise.
 func tryDNSBeacon(serverIP string) []int {
+	return tryDNSBeaconContext(context.Background(), serverIP)
+}
+
+func tryDNSBeaconContext(ctx context.Context, serverIP string) []int {
 	resolvers := []string{"1.1.1.1:53", "8.8.8.8:53"}
 	domain := fmt.Sprintf("_nowifi.%s.nowifish.com",
 		strings.ReplaceAll(serverIP, ".", "-"))
 
 	for _, resolver := range resolvers {
-		conn, err := dialWithTimeout(context.Background(), "udp", resolver, 3*time.Second)
+		conn, err := dialWithTimeout(ctx, "udp", resolver, 3*time.Second)
 		if err != nil {
 			continue
 		}
-		if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		if !setConnectionDeadline(ctx, conn, 3*time.Second) {
 			conn.Close()
 			continue
 		}
+		stop := interruptConnectionOnCancel(ctx, conn)
 
 		// Build TXT query.
 		query := buildDNSTXTQuery(domain)
 		if len(query) == 0 {
+			stop()
 			conn.Close()
 			continue
 		}
 		if _, err := conn.Write(query); err != nil {
+			stop()
 			conn.Close()
 			continue
 		}
 
 		buf := make([]byte, 512)
 		n, err := conn.Read(buf)
+		stop()
 		conn.Close()
 		if err != nil {
 			continue
@@ -1079,9 +1135,27 @@ func parseTXTResponse(data []byte) []int {
 	return ports
 }
 
+func setConnectionDeadline(ctx context.Context, conn net.Conn, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
+		deadline = contextDeadline
+	}
+	return conn.SetDeadline(deadline) == nil
+}
+
+func interruptConnectionOnCancel(ctx context.Context, conn net.Conn) func() bool {
+	return context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Now())
+	})
+}
+
 // stealthSleep sleeps for a random duration between minMs and maxMs
 // milliseconds, but only if stealth mode is enabled.
 func stealthSleep(stealth bool, minMs, maxMs int) {
+	stealthSleepContext(context.Background(), stealth, minMs, maxMs)
+}
+
+func stealthSleepContext(ctx context.Context, stealth bool, minMs, maxMs int) {
 	if !stealth {
 		return
 	}
@@ -1090,11 +1164,16 @@ func stealthSleep(stealth bool, minMs, maxMs int) {
 		return
 	}
 	n, err := rand.Int(rand.Reader, big.NewInt(int64(rangeMs)))
-	if err != nil {
-		time.Sleep(time.Duration(minMs) * time.Millisecond)
-		return
+	delay := time.Duration(minMs) * time.Millisecond
+	if err == nil {
+		delay = time.Duration(minMs+int(n.Int64())) * time.Millisecond
 	}
-	time.Sleep(time.Duration(minMs+int(n.Int64())) * time.Millisecond)
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	}
 }
 
 // shufflePorts randomizes the order of a port slice using crypto/rand.

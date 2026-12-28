@@ -1,4 +1,4 @@
-# nowifi
+# nowifi — Captive Portal Bypass & Wi-Fi Password Recovery
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![CI](https://github.com/MikkoParkkola/nowifi/actions/workflows/ci.yml/badge.svg)](https://github.com/MikkoParkkola/nowifi/actions/workflows/ci.yml)
@@ -13,7 +13,7 @@
 
 **Author: Mikko Parkkola**
 
-One command. 43 techniques. Asks before it acts and restores your network on exit.
+One probe. Informed choices. 47 techniques. Local changes are restored on exit.
 
 ```bash
 sudo nowifi
@@ -23,23 +23,40 @@ sudo nowifi
   <img src="screenshot.png" alt="nowifi dashboard" width="800">
 </p>
 
-Stuck behind a hotel/airport/cafe WiFi login page? `nowifi` checks the connection and stops if you are already online. Otherwise it asks for confirmation, probes the network, and tries up to 35 portal techniques -- most powerful first, stopping on the first one that gives you working internet traffic. `Ctrl+C` restores the changes it made.
+`nowifi` is an offline-prepared **captive portal bypass and Wi-Fi password recovery tool for macOS and Linux**. Use the native macOS GUI or CLI for hotel, airport, cafe, and inflight Wi-Fi. It probes once, selects feasible methods from 39 portal techniques, and explains each active attempt before asking your approval. A successful proxy is configured automatically. `Ctrl+C` restores local network changes.
 
-Need to assess the password of a network you own? `nowifi crack --target SSID` runs an ordered 8-technique WPA/WPA2 cracking pipeline. It escalates from PMKID and WPS Pixie-Dust through handshake capture, dictionary/smart cracking, and only then to WPS PIN or online brute force, stopping as soon as a password is recovered.
+For a password-protected network that you own or are authorized to assess, use `nowifi crack`. Its default is passive PMKID/handshake capture followed by offline password auditing. WPS, online guessing, active beacons, and deauthentication require `--allow-active`.
+
+When no Wi-Fi is connected, nowifi lists nearby networks and waits for your selection. It joins a selected open network after confirmation; a protected network goes through the password-audit flow. There is no automatic strongest-SSID choice.
 
 ---
 
 ## Installation
 
-### Homebrew (Recommended)
+### Prepared Installation (Recommended)
+
+Run this while internet is available:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MikkoParkkola/nowifi/main/install.sh | bash
+```
+
+Review the plan before anything changes. The installer downloads a checksum-verified release, prepares supported third-party tools, and installs the native macOS app. Password auditing starts with built-in candidates; `--password-file FILE` adds a local list. Use `--dry-run` to inspect the plan or `--offline-bundle FILE` to save prepared resources. Source builds use `make build`, `make macos-app`, and `nowifi tools install --all` while online.
+
+A bare Homebrew install does not prepare offline recovery. Complete it while online:
 
 ```bash
 brew trust --tap MikkoParkkola/tap   # Homebrew 6.0+
 brew install MikkoParkkola/tap/nowifi
+nowifi tools install --all
+nowifi preflight
 ```
 
-That's it. Pre-built binary, no Go toolchain, no `sudo install`. Works on
-Apple Silicon, Intel Macs, Linux x86_64, and Linux arm64.
+Supported platforms are Apple Silicon, Intel Macs, Linux x86_64, and Linux arm64. Missing packages, hardware limitations, and optional configuration are reported explicitly.
+
+Preview removal with `./uninstall.sh --dry-run`. The uninstaller removes the app and managed tools, preserves user data and shared system packages, and offers administrator-approved helper removal separately.
+
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the current release summary and limitations.
 
 ### Pre-built Binaries (Manual)
 
@@ -57,6 +74,7 @@ curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/checks
 shasum -a 256 -c checksums.sha256 --ignore-missing
 tar xzf nowifi-darwin-arm64.tar.gz
 sudo install -m 0755 nowifi-darwin-arm64 /usr/local/bin/nowifi
+sudo install -m 0755 nowifi-helper-darwin-arm64 /usr/local/bin/nowifi-helper
 
 # macOS Intel
 curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/nowifi-darwin-amd64.tar.gz
@@ -64,6 +82,7 @@ curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/checks
 shasum -a 256 -c checksums.sha256 --ignore-missing
 tar xzf nowifi-darwin-amd64.tar.gz
 sudo install -m 0755 nowifi-darwin-amd64 /usr/local/bin/nowifi
+sudo install -m 0755 nowifi-helper-darwin-amd64 /usr/local/bin/nowifi-helper
 
 # Linux x86_64
 curl -LO https://github.com/MikkoParkkola/nowifi/releases/latest/download/nowifi-linux-amd64.tar.gz
@@ -94,13 +113,33 @@ sudo install -m 0755 bin/nowifi /usr/local/bin/nowifi  # optional
 Requires Go 1.26+. The macOS menubar (`nowifi menubar`) requires CGO and is
 only included in native macOS source builds. Release binaries hide it.
 
+### macOS App
+
+```bash
+make macos-app
+open dist/Nowifi.app
+```
+
+The app contains nowifi, its fixed privileged helper, a native menubar launcher, and the embedded local dashboard. It supports readiness checks, Wi-Fi selection, passive recovery, per-method approval, private reports, and network reset. This target creates an unsigned development bundle; it does not download a frontend or require Xcode.
+
+On macOS, choose **Set up macOS network permissions** in the dashboard, or run `sudo nowifi privilege install` while online. macOS requests administrator approval. The helper exposes only scanning, joining, passive recovery, proxy settings, and cleanup; it does not execute caller-supplied shell commands. Remove it with `sudo nowifi privilege uninstall`.
+
 ---
 
 ## Quick Start
 
 ```bash
-# First run: choose an interface and prepare optional tools
-nowifi setup
+# First-run readiness and optional guided setup
+nowifi setup --wizard
+
+# Probe once, review side effects, then approve each active attempt.
+sudo nowifi
+
+# Optional guided setup for SSH, an upstream proxy, consent, or a wordlist.
+nowifi setup --wizard
+
+# Local readiness check (no network requests)
+nowifi preflight
 
 # Read-only assessment (no changes to network)
 nowifi diagnose
@@ -111,14 +150,20 @@ sudo nowifi
 # Capture a forensic package when an environment can't be bypassed (read-only)
 nowifi forensics
 
-# WPA password assessment of a network you own
-sudo nowifi crack --target "MyWiFi"
+# Passive capture and offline WPA auditing; joins after recovery by default.
+sudo nowifi crack
+
+# Resume offline auditing without another radio capture.
+sudo nowifi crack --resume
+
+# Explicitly permit active radio operations and online techniques.
+sudo nowifi crack --allow-active
 
 # Check system health
 nowifi doctor
 ```
 
-`sudo nowifi` reports whether you are online, need to log in, or are offline. If action is needed it asks for confirmation, probes the network, tries techniques in order, applies traffic stealth, and **maintains your connection** until you press `Ctrl+C`. The exit summary lists what was restored.
+`sudo nowifi` checks for working internet, probes once, and selects feasible techniques. Before an active attempt it shows the purpose, detection risk, external infrastructure, and possible effect on other users. Disruptive methods require `--allow-disruption`; `--approve-all` explicitly pre-approves unattended attempts. Successful access is maintained until `Ctrl+C`, and the exit summary lists restored state.
 
 On Linux there is no system-wide proxy. When a technique provides a local SOCKS5 proxy, nowifi prints the address to use, for example `export ALL_PROXY=socks5h://127.0.0.1:1080`.
 
@@ -126,12 +171,14 @@ On Linux there is no system-wide proxy. When a technique provides a local SOCKS5
 
 ## Key Features
 
-- **Session persistence** — stays connected after bypass. When the connection drops, it stops the old tunnel and reruns the techniques, probing again if needed.
-- **Traffic stealth** — TTL normalization to defeat anti-tethering detection (macOS also adds IP ID randomization and MSS clamping via PF). Your bypassed connection looks identical to a directly-connected device.
-- **Inflight WiFi intelligence** — profiles for 7 major providers (Panasonic, Gogo, Viasat, Inmarsat, Thales, SITA, Anuvu) covering 40+ airlines. Auto-detects provider and optimizes technique ordering.
-- **Satellite-aware** — the idle MAC clone technique detects high-latency links (RTT > 400ms) and adjusts its timeout.
-- **Tunnel servers you control** — `nowifi server create` sets up an endpoint and saves it to your configuration. A server found on the local network is used only if you agree.
-- **Clean restore** — network changes are recorded in a journal before they are made. `Ctrl+C`, termination, or closing the terminal restores the original MAC, proxy, routes, TTL, firewall rules, and tunnel processes. After a crash, `sudo nowifi reset` replays the journal.
+- **Session persistence** — maintains an approved connection until `Ctrl+C`. Reconnection follows the saved safety and approval policy.
+- **Stealth-first defaults** — passive discovery precedes active attempts. Online guessing, deauthentication, default credentials, and disruptive cloning are opt-in. Detection risk is disclosed before attempts.
+- **Inflight WiFi intelligence** — profiles for 7 major providers covering 40+ airlines guide technique ordering, with high-latency awareness.
+- **Tunnel servers you control** — `nowifi server create` sets up an endpoint and saves it to your configuration. A local server is used only with consent.
+- **Prepared offline runtime** — installation downloads supported tools and password resources while online. Captive operation never downloads tools, wordlists, or configuration.
+- **Local readiness and efficient probing** — preflight finds missing hardware and tools; bounded probes reuse short-lived cached results, while successful local outcomes improve recommendations.
+- **Private failure forensics** — preview, export, or delete sanitized local reports; submission waits for connectivity and explicit approval.
+- **Journaled clean restore** — network changes are recorded before execution. `Ctrl+C`, termination, or closing the terminal restores the original MAC, proxy, routes, TTL, firewall rules, and tunnel processes. After a crash, `sudo nowifi reset` replays the journal.
 
 ---
 
@@ -168,7 +215,12 @@ The full list of commands and flags is in [`docs/REFERENCE.md`](docs/REFERENCE.m
 | `nowifi forensics --json` | Print the forensic package as JSON |
 | `nowifi forensics --baseline` | Capture a full-access baseline to diff against later under enforcement |
 | `nowifi report` | Review and submit queued reports from networks nowifi couldn't bypass (consent-gated GitHub issue, MACs redacted) |
-| `sudo nowifi crack --target SSID` | 8-technique WPA/WPA2 cracking pipeline (ordered fastest-to-slowest, stops on first recovered password) |
+| `nowifi crack` | Passive capture and offline WPA auditing; active techniques require `--allow-active` |
+| `nowifi preflight` | Check offline readiness without network requests |
+| `nowifi privilege install` | Install the fixed macOS helper with administrator approval |
+| `nowifi report list/export/delete` | Review and manage local forensic reports |
+| `nowifi crack --resume` | Continue offline auditing from a preserved capture |
+| `nowifi setup --wizard` | Guided endpoint, consent, and wordlist setup |
 | `nowifi crack --scan-only` | Scan for WiFi networks without attacking |
 | `nowifi scan` | Scan nearby WiFi networks with signal/security info (`--json` for JSON) |
 | `sudo nowifi watch` | Maintain access -- auto-reconnect on session expiry (`--auto-login` for portal login) |
@@ -195,55 +247,55 @@ The full list of commands and flags is in [`docs/REFERENCE.md`](docs/REFERENCE.m
 
 ---
 
-## 43 Techniques
+## 47 Techniques
 
-### Portal Bypass (35 techniques)
+### Portal Bypass (39 techniques)
 
 These apply when you're connected to WiFi but stuck behind a captive portal login page.
 
-- **Needs a server:** 19 techniques need an external endpoint. See `nowifi server info`.
-- **Finding only:** #1, #5, #11, #12, #13, #17, #19, #20, #21, and #26 report a condition and do not carry your traffic.
-- **Opt-in:** #6, #7, #12, and #13 affect other devices or the network operator and run only with `--allow-affects-others`.
+Server requirements, detection-only findings, and victim impact are identified in the technique metadata and before approval. A technique counts as successful only when internet traffic works through the path applications use.
 
-A technique counts as successful only when internet traffic works through the path your applications use.
-
-| # | Technique | How it works | Severity | Notes |
-|---|-----------|-------------|----------|-------|
-| 1 | **IPv6 bypass** | Portal only filters IPv4; IPv6 passes unfiltered | Critical | finding only |
-| 2 | **HTTPS/WS tunnel** | Chisel WebSocket tunnel through HTTPS to your server | Critical | needs server |
-| 3 | **CNA User-Agent spoof** | Portal auto-approves Apple CNA/Wispr User-Agent requests | High | - |
-| 4 | **JS-only bypass** | Portal enforces auth only in JavaScript, not server-side | High | - |
-| 5 | **HTTP CONNECT abuse** | Tunnel through the portal's transparent proxy via CONNECT | High | finding only |
-| 6 | **MAC clone (idle)** | Clone an inactive authenticated device's MAC address | Critical | opt-in |
-| 7 | **MAC clone (any)** | Clone any authenticated device's MAC from ARP table | Critical | opt-in |
-| 8 | **DNS tunnel** | IP-over-DNS via iodine (50-500 Kbps) | High | needs server |
-| 9 | **ICMP tunnel** | IP-over-ping via hans (100-300 Kbps) | High | needs server |
-| 10 | **VPN on port 53** | WireGuard/OpenVPN on DNS port, usually allowed | High | needs server |
-| 11 | **Whitelist domain** | Tunnel via whitelisted CDN domain | Medium | finding only, needs server |
-| 12 | **Session cookie replay** | Sniff and replay portal auth cookies (HTTP portals) | High | finding only, opt-in |
-| 13 | **Portal default creds** | Try default admin passwords on portal management | Critical | finding only, opt-in |
-| 14 | **MAC rotate** | Fresh random MAC for new session/quota/time limit | High | - |
-| 15 | **DHCP rotate** | New IP via DHCP release/renew cycle | Medium | - |
-| 16 | **QUIC tunnel** | Hysteria2 over UDP/443 (looks like HTTP/3 to DPI) | Critical | needs server |
-| 17 | **CF Workers proxy** | Serverless proxy via a Cloudflare Worker | Critical | finding only, needs server |
-| 18 | **NTP tunnel** | Data encoded in NTP extension fields on UDP/123 | High | needs server |
-| 19 | **DoH tunnel** | DNS-over-HTTPS to Cloudflare/Google (whitelisted endpoints) | High | finding only, needs server |
-| 20 | **CAPPORT extend** | RFC 8908 captive-portal API — surfaces session state and user-portal URL | Medium | finding only |
-| 21 | **DoQ tunnel** | DNS-over-QUIC (RFC 9250) to public resolver, bypasses DNS interception | High | finding only, needs server |
-| 22 | **HTTP/3 tunnel** | Pure-Go QUIC tunnel with ALPN `h3` on UDP/443, SOCKS5 wrapper | Critical | needs server |
-| 23 | **DHCP Option 121 route** | CVE-2024-3661 "TunnelVision" — honor DHCP-advertised static routes that bypass the portal's filter chain (serverless) | High | - |
-| 24 | **ECH domain fronting** | TLS 1.3 Encrypted Client Hello (RFC 9147) cloaks the real SNI behind a CDN cover name | Critical | needs server |
-| 25 | **WG-over-WebSocket** | WireGuard/tunnel payloads in WS binary frames on TCP/443 (looks like Teams/Zoom) | Critical | needs server |
-| 26 | **Secondary interface** | Use cellular/USB-Ethernet/Bluetooth-PAN to exit the carrier, bypassing portal entirely (serverless) | Critical | finding only |
-| 27 | **MASQUE tunnel** | HTTP/3 Extended CONNECT (RFC 9220/9298) — identical to Apple Private Relay/Cloudflare WARP | Critical | needs server |
-| 28 | **WebTransport tunnel** | RFC 9220 WebTransport over HTTP/3 — looks like Google Meet/Zoom to DPI | Critical | needs server |
-| 29 | **HTTP/2 CONNECT tunnel** | HTTP/2 binary-framed CONNECT — looks like gRPC/Cloud API to DPI | Critical | needs server |
-| 30 | **SSE streaming tunnel** | Server-Sent Events downlink + HTTP POST uplink — looks like a news feed | High | needs server |
-| 31 | **gRPC bidi streaming tunnel** | HTTP/2 + application/grpc framing — looks like Kubernetes/microservice API traffic | High | needs server |
-| 32 | **CONNECT-IP tunnel** | RFC 9484 full IP tunnel via QUIC datagrams — identical to Apple Private Relay | Critical | needs server |
-| 33 | **Cloudflare WARP tunnel** | Zero-config — auto-registers free WARP device, tunnels via HTTP/2 CONNECT | Critical | - |
-| 34 | **Portal self-relay** | Zero-config — tunnels through portal-whitelisted domains (Stripe, Google, Apple) via HTTP/2 CONNECT | Critical | - |
-| 35 | **TURN relay** | Zero-config — relays through public WebRTC TURN servers on TCP/443, indistinguishable from video calls | High | - |
+| # | Technique | How it works | Severity |
+|---|-----------|-------------|----------|
+| 1 | **IPv6 bypass** | Portal only filters IPv4; IPv6 passes unfiltered | Critical |
+| 2 | **HTTPS/WS tunnel** | Chisel WebSocket tunnel through HTTPS to your server | Critical |
+| 3 | **CNA User-Agent spoof** | Portal auto-approves Apple CNA/Wispr User-Agent requests | High |
+| 4 | **JS-only bypass** | Portal enforces auth only in JavaScript, not server-side | High |
+| 5 | **HTTP CONNECT abuse** | Tunnel through the portal's transparent proxy via CONNECT | High |
+| 6 | **MAC clone (idle)** | Clone an inactive authenticated device's MAC address | Critical |
+| 7 | **MAC clone (any)** | Clone any authenticated device's MAC from ARP table | Critical |
+| 8 | **DNS tunnel** | IP-over-DNS via iodine (50-500 Kbps) | High |
+| 9 | **ICMP tunnel** | IP-over-ping via hans (100-300 Kbps) | High |
+| 10 | **VPN on port 53** | WireGuard/OpenVPN on DNS port, usually allowed | High |
+| 11 | **Whitelist domain** | Tunnel via whitelisted CDN domain | Medium |
+| 12 | **Session cookie replay** | Sniff and replay portal auth cookies (HTTP portals) | High |
+| 13 | **Portal default creds** | Try default admin passwords on portal management | Critical |
+| 14 | **MAC rotate** | Fresh random MAC for new session/quota/time limit | High |
+| 15 | **DHCP rotate** | New IP via DHCP release/renew cycle | Medium |
+| 16 | **QUIC tunnel** | Hysteria2 over UDP/443 (looks like HTTP/3 to DPI) | Critical |
+| 17 | **CF Workers proxy** | Serverless proxy via Cloudflare Workers (no server needed) | Critical |
+| 18 | **NTP tunnel** | Data encoded in NTP extension fields on UDP/123 | High |
+| 19 | **DoH tunnel** | DNS-over-HTTPS to Cloudflare/Google (whitelisted endpoints) | High |
+| 20 | **CAPPORT extend** | RFC 8908 captive-portal API — surfaces session state and user-portal URL | Medium |
+| 21 | **DoQ tunnel** | DNS-over-QUIC (RFC 9250) to public resolver, bypasses DNS interception | High |
+| 22 | **HTTP/3 tunnel** | Pure-Go QUIC tunnel with ALPN `h3` on UDP/443, SOCKS5 wrapper | Critical |
+| 23 | **DHCP Option 121 route** | CVE-2024-3661 "TunnelVision" — honor DHCP-advertised static routes that bypass the portal's filter chain (serverless) | High |
+| 24 | **ECH domain fronting** | TLS 1.3 Encrypted Client Hello (RFC 9147) cloaks the real SNI behind a CDN cover name | Critical |
+| 25 | **WG-over-WebSocket** | WireGuard/tunnel payloads in WS binary frames on TCP/443 (looks like Teams/Zoom) | Critical |
+| 26 | **Secondary interface** | Use cellular/USB-Ethernet/Bluetooth-PAN to exit the carrier, bypassing portal entirely (serverless) | Critical |
+| 27 | **MASQUE tunnel** | HTTP/3 Extended CONNECT (RFC 9220/9298) — identical to Apple Private Relay/Cloudflare WARP | Critical |
+| 28 | **WebTransport tunnel** | RFC 9220 WebTransport over HTTP/3 — looks like Google Meet/Zoom to DPI | Critical |
+| 29 | **HTTP/2 CONNECT tunnel** | HTTP/2 binary-framed CONNECT — looks like gRPC/Cloud API to DPI | Critical |
+| 30 | **SSE streaming tunnel** | Server-Sent Events downlink + HTTP POST uplink — looks like a news feed | High |
+| 31 | **gRPC bidi streaming tunnel** | HTTP/2 + application/grpc framing — looks like Kubernetes/microservice API traffic | High |
+| 32 | **CONNECT-IP tunnel** | RFC 9484 full IP tunnel via QUIC datagrams — identical to Apple Private Relay | Critical |
+| 33 | **Cloudflare WARP tunnel** | Zero-config — auto-registers free WARP device, tunnels via HTTP/2 CONNECT | Critical |
+| 34 | **Portal self-relay** | Zero-config — tunnels through portal-whitelisted domains (Stripe, Google, Apple) via HTTP/2 CONNECT | Critical |
+| 35 | **TURN relay** | Zero-config — relays through public WebRTC TURN servers on TCP/443 | High |
+| 36 | **Automatic portal completion** | Consent-gated free terms/trial completion with fresh tokens; stops at payment, OTP, CAPTCHA, SSO, or unknown fields | High |
+| 37 | **Additive session share** | Linux OPNsense roaming module adds your unique IP without cloning the victim IP; shared accounting/quota | Critical |
+| 38 | **SSH dynamic forwarding** | Pure-Go SSH `direct-tcpip` to local SOCKS5 using keys/agent and strict `known_hosts` verification | Critical |
+| 39 | **Upstream proxy chaining** | Pure-Go HTTP CONNECT, verified HTTPS CONNECT, and SOCKS5 forwarding with optional authentication | Critical |
 
 ### When nowifi can't bypass — the self-improving loop
 
@@ -436,9 +488,9 @@ internal/
   cli/                     Cobra commands (audit, diagnose, crack, tools, ...)
   detect/                  Portal detection: canary URLs, DNS hijack, vendor fingerprinting
   probe/                   Leak enumeration: DNS, ICMP, IPv6, HTTPS, QUIC, NTP, DoH, ports
-  bypass/                  35 portal bypass techniques, ordered most-powerful-first
-  techniques/              Technique registry and labels
-  forensics/, failreport/  Forensic capture and queued failure reports
+  bypass/                  39 portal techniques, feasibility-filtered and risk-ranked
+  techniques/              Technique registry, safety, and risk labels
+  forensics/, failreport/  Forensic capture and private queued failure reports
   telemetry/               Opt-in anonymous telemetry
   crack/                   WPA cracking: PMKID, handshake, hashcat, WPS, smart crack
   tunnel/                  Tunnel management: chisel, iodine, hans, hysteria
@@ -463,9 +515,9 @@ internal/
 This tool is for **authorized security assessments** of captive portal implementations.
 
 - **Only test networks you own or have explicit written authorization to test.** Unauthorized access to computer networks is illegal in most jurisdictions (e.g., CFAA in the US, Computer Misuse Act in the UK, Rikoslaki 38:8 in Finland).
-- **Deauthentication attacks** (technique C3, WPA handshake capture) actively interfere with other users' connections. This may violate telecommunications regulations even on networks you own, if it affects third parties.
-- **MAC cloning** another device's address takes over their authenticated session, disconnecting them. It is off by default. Only use this in controlled lab environments or with explicit consent.
-- **Session cookie replay** involves capturing other users' network traffic. It is off by default. This may violate wiretapping laws in your jurisdiction.
+- **Active radio operations** — deauthentication, WPS attempts, and online guessing are disabled by default because they can affect third parties, trigger lockouts, and create regulatory obligations even on a network you own. Enable them deliberately with `--allow-active`.
+- **MAC cloning** another device's address can collide with its authenticated session or disconnect it. Use it in a controlled lab or with explicit consent.
+- **Session cookie replay** — capturing another user's network traffic may violate wiretapping laws, so use passive capture only where you have authorization.
 
 The authors accept no liability for misuse. This tool is published for defensive research, security assessment, and education.
 

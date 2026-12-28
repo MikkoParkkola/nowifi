@@ -22,6 +22,7 @@ import (
 	"github.com/MikkoParkkola/nowifi/internal/failreport"
 	"github.com/MikkoParkkola/nowifi/internal/forensics"
 	"github.com/MikkoParkkola/nowifi/internal/guard"
+	"github.com/MikkoParkkola/nowifi/internal/history"
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/probe"
 	"github.com/MikkoParkkola/nowifi/internal/report"
@@ -64,8 +65,24 @@ func (r *realPlatformOps) GenerateRandomMAC() string {
 func buildBypassConfig(portalInfo *detect.PortalInfo, stealth bool) *bypass.Config {
 	capportURL, _ := platform.GetCAPPORTURL(flagInterface)
 	dhcpRoutes, _ := platform.GetDHCPClasslessRoutes(flagInterface)
+	networkKey := ""
+	if wifi, err := platform.GetWifiInfo(flagInterface); err == nil {
+		gateway, _ := platform.GetGateway(flagInterface)
+		networkKey = history.NetworkKey(wifi.SSID, wifi.BSSID, gateway)
+	}
 	return &bypass.Config{
 		Interface:           flagInterface,
+		NetworkKey:          networkKey,
+		PortalURL:           portalInfo.PortalURL,
+		PortalVendor:        portalInfo.Vendor,
+		AutoAcceptTerms:     flagAcceptTerms,
+		AutoRegister:        flagAutoRegister,
+		AllowDisruption:     flagAllowDisruption,
+		Autopilot:           true,
+		ApprovalRequired:    true,
+		Approve:             techniqueApproval(flagApproveAll),
+		SSHServer:           flagSSHServer,
+		UpstreamProxy:       flagUpstreamProxy,
 		TunnelServer:        flagTunnelServer,
 		DNSDomain:           flagDNSDomain,
 		ICMPServer:          flagICMPServer,
@@ -183,7 +200,9 @@ func runAudit(cmd *cobra.Command, args []string) {
 	defer cancel()
 
 	s := newSession(g, wifi, portalInfo, status, stealth, startTime)
-	if useColor && interactiveInput() && !flagPlain && !flagQuiet && !flagVerbose {
+	// Interactive per-method approval uses the plain interface. The full-screen
+	// TUI remains available for explicitly pre-approved unattended runs.
+	if useColor && flagApproveAll && interactiveInput() && !flagPlain && !flagQuiet && !flagVerbose {
 		s.runTUI(ctx, cancel)
 	} else {
 		s.view = &plainView{}

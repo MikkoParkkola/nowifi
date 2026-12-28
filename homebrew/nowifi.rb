@@ -3,7 +3,7 @@
 
 # Formula for the nowifi CLI binary releases.
 class Nowifi < Formula
-  desc "WiFi security assessment tool for captive portals and WPA audits"
+  desc "Captive portal bypass and Wi-Fi password recovery for macOS and Linux"
   homepage "https://github.com/MikkoParkkola/nowifi"
   version "0.16.4"
   license "AGPL-3.0-or-later"
@@ -30,12 +30,44 @@ class Nowifi < Formula
     end
   end
 
+  depends_on "aircrack-ng"
+  depends_on "hashcat"
+  depends_on "hcxtools"
+  depends_on "hcxdumptool"
+  depends_on "reaver"
+  depends_on "iodine"
+  depends_on "hans"
+  depends_on "dnscrypt-proxy"
+
   def install
-    # Each tarball contains a single bare binary named nowifi-<os>-<arch>.
-    # Pick whatever is in the staging dir and install it as bin/nowifi.
-    binary = Dir["nowifi-*"].first
+    pattern = OS.mac? ? "nowifi-darwin-*" : "nowifi-linux-*"
+    binary = Dir[pattern].first
     odie "no nowifi binary in tarball" unless binary
     bin.install binary => "nowifi"
+    return unless OS.mac?
+
+    helper = Dir["nowifi-helper-darwin-*"].first
+    odie "no nowifi privileged helper in macOS tarball" unless helper
+    bin.install helper => "nowifi-helper"
+  end
+
+  def post_install
+    # Complete supported offline preparation while the machine is online.
+    system bin/"nowifi", "tools", "install", "--all", "--yes"
+  end
+
+  def caveats
+    <<~EOS
+      Bully is not available as a supported Homebrew package, and ntpescape has
+      no verified package source. Install local builds if needed, then run
+      `nowifi tools check --json` for an exact report.
+      Password attacks use built-in candidates or a user-supplied local file;
+      nowifi does not download a password corpus implicitly.
+      Wireless adapter drivers and monitor-mode/injection support are hardware-
+      and OS-specific; this formula does not install universal adapter drivers.
+      On macOS, approve the fixed network helper from the GUI or run
+      `sudo nowifi privilege install`. Check readiness with `nowifi preflight`.
+    EOS
   end
 
   test do

@@ -1,11 +1,10 @@
 // Copyright (C) 2026 Mikko Parkkola. All rights reserved.
 // Licensed under AGPL-3.0. See LICENSE file.
 
-// Package toolchain manages external tool binaries: find, download, ensure.
-//
-// Three downloadable tools (chisel, hysteria, cloudflared) have GitHub release
-// URLs with auto-download. System-only tools (iodine, hans, etc.) require
-// manual installation and only provide install hints.
+// Package toolchain locates preinstalled tools and performs explicit downloads.
+// Runtime bypasses use EnsureTool, which never accesses the network. The
+// online-only `nowifi tools -d` command uses DownloadTool for chisel, hysteria,
+// and cloudflared. System-only tools provide package-manager install hints.
 package toolchain
 
 import (
@@ -223,29 +222,21 @@ func DownloadTool(name string) (string, error) {
 	return dest, nil
 }
 
-// EnsureTool finds a tool or downloads it. Returns the path.
-// Returns a *ToolNotFoundError if the tool cannot be obtained.
+// EnsureTool finds an already-installed tool without network access.
+// Runtime bypasses must never depend on downloading through the captive
+// network they are trying to escape. `nowifi tools -d` is the explicit
+// online-only installation path.
 func EnsureTool(name string) (string, error) {
 	if p := FindTool(name); p != "" {
 		return p, nil
 	}
-
-	// Try auto-download for registered tools.
-	if _, ok := tools[name]; ok {
-		p, err := DownloadTool(name)
-		if err == nil {
-			return p, nil
-		}
-	}
-
-	// Provide install hint.
 	if hint, ok := systemTools[name]; ok {
-		return "", &ToolNotFoundError{Tool: name, InstallHint: hint}
+		return "", &ToolNotFoundError{Tool: name, InstallHint: hint + " (run while online)"}
 	}
 	if info, ok := tools[name]; ok {
-		return "", &ToolNotFoundError{Tool: name, InstallHint: "auto-download failed for " + info.Name}
+		return "", &ToolNotFoundError{Tool: name, InstallHint: "nowifi tools -d (run while online; required for " + info.Name + ")"}
 	}
-	return "", &ToolNotFoundError{Tool: name, InstallHint: "no auto-download available"}
+	return "", &ToolNotFoundError{Tool: name, InstallHint: "install while online; no runtime download is attempted"}
 }
 
 // ListTools returns the status of all known tools (downloadable + system).

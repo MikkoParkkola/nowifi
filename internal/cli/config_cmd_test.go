@@ -34,6 +34,23 @@ func TestConfigCFWorkersAliasAndRedaction(t *testing.T) {
 	}
 }
 
+func TestConfigEndpointValidation(t *testing.T) {
+	if _, err := validateSSHConfigURL("ssh://user@example.com:22"); err != nil {
+		t.Fatalf("valid SSH endpoint rejected: %v", err)
+	}
+	if _, err := validateSSHConfigURL("ssh://user:password@example.com"); err == nil {
+		t.Fatal("SSH URL password must be rejected in favor of keys/agent")
+	}
+	for _, raw := range []string{"http://proxy.example:8080", "https://proxy.example", "socks5://proxy.example:1080"} {
+		if _, err := validateUpstreamProxyConfigURL(raw); err != nil {
+			t.Fatalf("valid proxy %q rejected: %v", raw, err)
+		}
+	}
+	if _, err := validateUpstreamProxyConfigURL("ftp://proxy.example"); err == nil {
+		t.Fatal("unsupported proxy scheme accepted")
+	}
+}
+
 func TestConfigBooleanValidation(t *testing.T) {
 	entry, ok := lookupConfigEntry("stealth")
 	if !ok {

@@ -161,6 +161,11 @@ func TestReadmeTechniqueClaimsMatchImplementation(t *testing.T) {
 		// Wave 23: Zero-config relay techniques.
 		PortalRelay,
 		TURNRelay,
+		// Consumer autopilot and configured transports.
+		AutoPortalLogin,
+		AdditiveSessionShare,
+		SSHDynamicForward,
+		UpstreamProxy,
 	}
 	crackMethods := []crack.Method{
 		crack.PMKID,
@@ -174,7 +179,7 @@ func TestReadmeTechniqueClaimsMatchImplementation(t *testing.T) {
 	}
 	totalTechniques := len(bypassMethods) + len(crackMethods)
 
-	if !strings.Contains(readme, fmt.Sprintf("One command. %d techniques.", totalTechniques)) {
+	if !strings.Contains(readme, fmt.Sprintf("One probe. Informed choices. %d techniques.", totalTechniques)) {
 		t.Fatalf("README should advertise the current overall technique count of %d", totalTechniques)
 	}
 	if !strings.Contains(readme, fmt.Sprintf("%d portal techniques", len(bypassMethods))) {

@@ -116,8 +116,8 @@ func TestRecordFailure_TriggersLockout(t *testing.T) {
 	}
 
 	// Record failures up to lockout threshold.
-	rl.RecordFailure(false) // 1
-	rl.RecordFailure(false) // 2
+	rl.RecordFailure(false)               // 1
+	rl.RecordFailure(false)               // 2
 	lockoutErr := rl.RecordFailure(false) // 3 -> lockout
 
 	if lockoutErr == nil {

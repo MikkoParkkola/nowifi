@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-28
+
 ### Security
 
 - Built-in tunnel servers require a per-user credential, refuse private and
@@ -41,6 +43,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--plain`, `--quiet`, `--verbose`, `--json`, `nowifi techniques`,
   `nowifi server flags`, `history show`, and `history clear`.
 - `docs/REFERENCE.md`, generated from the command tree and technique registry.
+- Native macOS dashboard and fixed privileged helper with administrator-approved scanning, joining, passive recovery, proxy settings, and cleanup.
+- `nowifi preflight`, guided setup, offline readiness reporting, and runtime wireless-interface detection.
+- Automatic portal completion, additive OPNsense session sharing, SSH dynamic forwarding, and upstream HTTP/SOCKS proxy chaining.
+- Password-recovery resume from preserved captures, private forensic preview/export/delete, and consent-gated submission.
+
+### Changed
+
+- The consumer workflow probes once, filters infeasible methods, explains side effects, and requests approval before active attempts.
+- Probe results use bounded parallelism and short-lived caching; pseudonymous local outcomes improve recommendations.
+- Installation prepares supported third-party tools while online. Captive runtime performs no dependency or frontend downloads.
+- Updated QUIC, WebTransport, cryptographic, networking, terminal, and Charm dependencies; WebTransport uses the v0.14 transport API.
+- GitHub About metadata, SEO documentation, Homebrew installation, release notes, and uninstall guidance now describe the current product.
 
 ## [0.16.4] - 2026-12-27
 
@@ -50,6 +64,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   GO-2026-7051 and GO-2026-7052. nowifi's own code reaches the affected
   `net/http` and `idna` functions.
 
+[0.17.0]: https://github.com/MikkoParkkola/nowifi/releases/tag/v0.17.0
 [0.16.4]: https://github.com/MikkoParkkola/nowifi/releases/tag/v0.16.4
 
 ## [0.16.3] - 2026-10-09

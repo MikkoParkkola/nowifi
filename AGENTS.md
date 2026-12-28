@@ -4,7 +4,7 @@
 
 ## What To Do
 
-You are setting up `nowifi` -- a captive portal bypass tool. One command, 43 techniques. It asks before changing the network and restores its changes on exit.
+You are setting up `nowifi` -- a captive portal bypass and Wi-Fi recovery tool. One probe, 47 techniques, informed approval before active attempts, and restoration of local network changes on exit.
 
 ### Step 1: Install
 
@@ -37,7 +37,7 @@ sudo nowifi
 nowifi tools
 ```
 
-That is it. `nowifi` checks the connection and stops if you are already online. After you confirm, it probes for weaknesses, tries up to 35 portal techniques (most powerful first), stops on the first one that gives you working traffic, and maintains your connection until `Ctrl+C`. The network changes it made are restored on exit.
+That is it. `nowifi` checks for working internet, probes once, selects feasible techniques, and explains side effects before active attempts. It stops on verified traffic, maintains the approved connection until `Ctrl+C`, and restores local network changes on exit.
 
 ---
 
@@ -75,9 +75,9 @@ That is it. `nowifi` checks the connection and stops if you are already online. 
 | `nowifi ui` | Launch the read-only web dashboard |
 | `sudo nowifi reset` | Emergency network reset after crash |
 
-## 43 Techniques
+## 47 Techniques
 
-**Portal Bypass (35)**: IPv6 bypass, HTTPS/WS tunnel, CNA User-Agent spoof, JS-only bypass, HTTP CONNECT abuse, MAC clone (idle), MAC clone (any), DNS tunnel, ICMP tunnel, VPN on port 53, whitelist domain, session cookie replay, portal default creds, MAC rotate, DHCP rotate, QUIC tunnel, CF Workers proxy, NTP tunnel, DoH tunnel, CAPPORT session extend, DoQ tunnel, HTTP/3 tunnel, DHCP route bypass, ECH domain fronting, WireGuard-over-WebSocket, secondary interface bypass, MASQUE tunnel, WebTransport tunnel, HTTP/2 CONNECT tunnel, SSE streaming tunnel, gRPC bidi streaming tunnel, CONNECT-IP tunnel, Cloudflare WARP tunnel, portal self-relay, TURN relay.
+**Portal Bypass (39)**: IPv6 bypass, HTTPS/WS tunnel, CNA User-Agent spoof, JS-only bypass, HTTP CONNECT abuse, MAC clone (idle), MAC clone (any), DNS tunnel, ICMP tunnel, VPN on port 53, whitelist domain, session cookie replay, portal default creds, MAC rotate, DHCP rotate, QUIC tunnel, CF Workers proxy, NTP tunnel, DoH tunnel, CAPPORT session extend, DoQ tunnel, HTTP/3 tunnel, DHCP route bypass, ECH domain fronting, WireGuard-over-WebSocket, secondary interface bypass, MASQUE tunnel, WebTransport tunnel, HTTP/2 CONNECT tunnel, SSE streaming tunnel, gRPC bidi streaming tunnel, CONNECT-IP tunnel, Cloudflare WARP tunnel, portal self-relay, TURN relay, automatic portal completion, additive session sharing, SSH dynamic forwarding, and upstream proxy chaining.
 
 **WPA Cracking (4)**: PMKID capture, WPS Pixie-Dust, handshake capture + hashcat, WPS PIN brute force.
 

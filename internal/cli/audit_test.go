@@ -392,10 +392,9 @@ func TestAssessMethods_CaptiveOnly(t *testing.T) {
 
 	count := assessMethods(probes, portal)
 
-	// MAC clone idle(1) + MAC clone any(1) + CNA(1) + JS(1) + Session(1) + Creds(1)
-	// + MAC rotate(1) + DHCP(1) = 8
-	if count != 8 {
-		t.Errorf("assessMethods captive only = %d, want 8", count)
+	// Existing captive-only methods plus automatic completion and additive sharing.
+	if count != 10 {
+		t.Errorf("assessMethods captive only = %d, want 10", count)
 	}
 }
 

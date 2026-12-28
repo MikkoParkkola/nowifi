@@ -118,8 +118,8 @@ func TestHelpContainsBypassTechniqueCount(t *testing.T) {
 	}
 
 	output := buf.String()
-	if !strings.Contains(output, "35 portal bypass techniques") {
-		t.Errorf("--help output should contain '35 portal bypass techniques', got:\n%s", output)
+	if !strings.Contains(output, "39 portal bypass techniques") {
+		t.Errorf("--help output should contain '39 portal bypass techniques', got:\n%s", output)
 	}
 }
 
@@ -253,7 +253,7 @@ func TestRootFlags(t *testing.T) {
 		{"stealth", "true"},
 		{"fast", "false"},
 		{"probe-only", "false"},
-		{"auto", "false"},
+		{"auto", "true"},
 	}
 
 	for _, tt := range flags {
@@ -337,8 +337,8 @@ func TestAutoFlag(t *testing.T) {
 	if f.Shorthand != "y" {
 		t.Errorf("--auto shorthand = %q, want y", f.Shorthand)
 	}
-	if f.DefValue != "false" {
-		t.Errorf("--auto default = %q, want false", f.DefValue)
+	if f.DefValue != "true" {
+		t.Errorf("--auto default = %q, want true", f.DefValue)
 	}
 }
 
@@ -348,10 +348,10 @@ func TestRootLongDescription(t *testing.T) {
 		substr string
 	}{
 		{"mentions sudo", "sudo nowifi"},
-		{"mentions overall technique count", "43 techniques overall"},
+		{"mentions overall technique count", "47 techniques overall"},
 		{"points to techniques", "nowifi techniques"},
 		{"points to server flags", "nowifi server flags"},
-		{"mentions portal bypass split", "Portal bypass (35): nowifi"},
+		{"mentions portal bypass split", "Portal bypass (39): nowifi"},
 		{"mentions crack split", "WPA cracking (4):   nowifi crack"},
 	}
 
@@ -369,11 +369,11 @@ func TestCrackLongDescription(t *testing.T) {
 		name   string
 		substr string
 	}{
-		{"mentions 8-technique pipeline", "8-technique pipeline"},
-		{"mentions WPS Pixie-Dust", "WPS Pixie-Dust"},
-		{"mentions WPS PIN brute force", "WPS PIN brute force"},
-		{"mentions smart common passwords", "Smart common passwords"},
-		{"mentions online brute force", "Online brute force"},
+		{"mentions passive capture", "passive capture and offline cracking"},
+		{"mentions active opt-in", "--allow-active"},
+		{"mentions no deauthentication by default", "deauthenticate clients"},
+		{"mentions offline SmartCrack", "Offline SmartCrack"},
+		{"mentions connection control", "--no-connect"},
 	}
 
 	for _, tt := range tests {

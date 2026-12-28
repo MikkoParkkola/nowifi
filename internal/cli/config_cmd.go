@@ -260,12 +260,43 @@ func configEntries() []configEntry {
 		stringEntry("ntp_server", "NTP tunnel server IP", func(c *cfgpkg.Config) string { return c.NTPServer }, func(c *cfgpkg.Config, v string) { c.NTPServer = v }, func(c *cfgpkg.Config) { c.NTPServer = "" }, platform.ValidateIP),
 		stringEntry("quic_server", "QUIC/Hysteria2 server address", func(c *cfgpkg.Config) string { return c.QUICServer }, func(c *cfgpkg.Config, v string) { c.QUICServer = v }, func(c *cfgpkg.Config) { c.QUICServer = "" }, platform.ValidateServerAddr),
 		stringEntry("sse_server", "SSE relay server URL", func(c *cfgpkg.Config) string { return c.SSEServer }, func(c *cfgpkg.Config, v string) { c.SSEServer = v }, func(c *cfgpkg.Config) { c.SSEServer = "" }, platform.ValidateURL),
+		stringEntry("ssh_server", "SSH endpoint for dynamic forwarding", func(c *cfgpkg.Config) string { return c.SSHServer }, func(c *cfgpkg.Config, v string) { c.SSHServer = v }, func(c *cfgpkg.Config) { c.SSHServer = "" }, validateSSHConfigURL),
+		stringEntry("upstream_proxy", "HTTP, HTTPS, or SOCKS5 upstream proxy", func(c *cfgpkg.Config) string { return c.UpstreamProxy }, func(c *cfgpkg.Config, v string) { c.UpstreamProxy = v }, func(c *cfgpkg.Config) { c.UpstreamProxy = "" }, validateUpstreamProxyConfigURL),
 		stringEntry("vpn_server", "VPN-on-port-53 server host:port", func(c *cfgpkg.Config) string { return c.VPNServer }, func(c *cfgpkg.Config, v string) { c.VPNServer = v }, func(c *cfgpkg.Config) { c.VPNServer = "" }, platform.ValidateServerAddr),
 		stringEntry("ws_server", "WebSocket tunnel server URL", func(c *cfgpkg.Config) string { return c.WSServer }, func(c *cfgpkg.Config, v string) { c.WSServer = v }, func(c *cfgpkg.Config) { c.WSServer = "" }, validateWSURL),
 		stringEntry("wt_server", "WebTransport tunnel server URL", func(c *cfgpkg.Config) string { return c.WTServer }, func(c *cfgpkg.Config, v string) { c.WTServer = v }, func(c *cfgpkg.Config) { c.WTServer = "" }, platform.ValidateURL),
 		boolEntry("auto_login", "Enable saved portal login automation", func(c *cfgpkg.Config) bool { return c.AutoLogin }, func(c *cfgpkg.Config, v bool) { c.AutoLogin = v }, func(c *cfgpkg.Config) { c.AutoLogin = defaults.AutoLogin }),
+		boolEntry("auto_accept_terms", "Allow automatic network terms acceptance", func(c *cfgpkg.Config) bool { return c.AutoAcceptTerms }, func(c *cfgpkg.Config, v bool) { c.AutoAcceptTerms = v }, func(c *cfgpkg.Config) { c.AutoAcceptTerms = defaults.AutoAcceptTerms }),
+		boolEntry("auto_register", "Allow automatic free-portal registration", func(c *cfgpkg.Config) bool { return c.AutoRegister }, func(c *cfgpkg.Config, v bool) { c.AutoRegister = v }, func(c *cfgpkg.Config) { c.AutoRegister = defaults.AutoRegister }),
+		boolEntry("allow_disruption", "Allow methods that may interrupt other clients", func(c *cfgpkg.Config) bool { return c.AllowDisruption }, func(c *cfgpkg.Config, v bool) { c.AllowDisruption = v }, func(c *cfgpkg.Config) { c.AllowDisruption = defaults.AllowDisruption }),
 		boolEntry("stealth", "Enable randomized probe timing by default", func(c *cfgpkg.Config) bool { return c.Stealth }, func(c *cfgpkg.Config, v bool) { c.Stealth = v }, func(c *cfgpkg.Config) { c.Stealth = defaults.Stealth }),
 		boolEntry("report_failures", "Offer to file a GitHub issue (with consent) when nowifi cannot bypass a network", func(c *cfgpkg.Config) bool { return c.ReportFailures }, func(c *cfgpkg.Config, v bool) { c.ReportFailures = v }, func(c *cfgpkg.Config) { c.ReportFailures = defaults.ReportFailures }),
+	}
+}
+
+func validateSSHConfigURL(value string) (string, error) {
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "ssh" || u.Hostname() == "" {
+		return "", fmt.Errorf("expected ssh://[user@]host[:port]")
+	}
+	if u.User != nil {
+		if _, hasPassword := u.User.Password(); hasPassword {
+			return "", fmt.Errorf("URL passwords are unsupported; use an SSH key or agent")
+		}
+	}
+	return value, nil
+}
+
+func validateUpstreamProxyConfigURL(value string) (string, error) {
+	u, err := url.Parse(value)
+	if err != nil || u.Hostname() == "" {
+		return "", fmt.Errorf("invalid proxy URL")
+	}
+	switch u.Scheme {
+	case "http", "https", "socks5":
+		return value, nil
+	default:
+		return "", fmt.Errorf("proxy scheme must be http, https, or socks5")
 	}
 }
 

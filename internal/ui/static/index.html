@@ -3,463 +3,113 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>nowifi Dashboard</title>
+<title>nowifi — get connected</title>
 <style>
-*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-:root{
-  --bg:#0f172a;--bg-card:#1e293b;--bg-input:#0a0f1a;
-  --border:#334155;--border-light:#475569;
-  --text:#f1f5f9;--text-dim:#94a3b8;--text-muted:#64748b;
-  --green:#22c55e;--red:#ef4444;--yellow:#f59e0b;
-  --blue:#3b82f6;--purple:#8b5cf6;--cyan:#06b6d4;
-  --gray:#6b7280;
-}
-body{background:var(--bg);color:var(--text);font-family:'Inter','SF Pro Display',system-ui,sans-serif;line-height:1.5}
-a{color:var(--blue);text-decoration:none}
-
-/* Header */
-.header{background:linear-gradient(135deg,#0f172a,#1e293b);border-bottom:1px solid var(--border);padding:12px 24px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:10}
-.header-left{display:flex;align-items:center;gap:12px}
-.logo{font-size:1.6rem;font-weight:800;letter-spacing:-0.02em}
-.logo-no{color:var(--text)}
-.logo-wifi{color:var(--green)}
-.version{font-size:0.75rem;color:var(--text-muted)}
-.tagline{font-size:0.875rem;color:var(--text-dim);font-style:italic}
-.header-right{display:flex;align-items:center;gap:8px}
-.status-dot{width:10px;height:10px;border-radius:50%;display:inline-block}
-.status-label{font-size:0.875rem;font-weight:600;text-transform:uppercase}
-
-/* Layout */
-.container{max-width:1200px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:16px}
-.row{display:flex;gap:16px;flex-wrap:wrap}
-.row>*{flex:1;min-width:300px}
-
-/* Cards */
-.card{background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:16px}
-.card-title{font-size:0.75rem;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px}
-.card-subtitle{font-size:0.7rem;color:var(--text-muted);margin-top:-4px;margin-bottom:8px}
-.card-sep{border:none;border-top:1px solid var(--border);margin:8px 0}
-
-/* Info rows */
-.info-row{display:flex;align-items:center;gap:8px;padding:3px 0}
-.info-label{font-size:0.7rem;color:var(--text-muted);width:80px;flex-shrink:0}
-.info-value{font-size:0.875rem;color:var(--text);font-weight:600}
-.info-value.mono{font-family:'SF Mono','Fira Code',monospace;font-size:0.8rem;color:var(--text-dim)}
-.info-value.spoofed{color:var(--yellow)}
-
-/* Signal bars */
-.signal-bars{display:inline-flex;align-items:flex-end;gap:2px}
-.signal-bar{width:4px;border-radius:1px;background:var(--border)}
-.signal-rssi{font-size:0.7rem;color:var(--text-dim);margin-left:4px}
-
-/* Buttons */
-.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.btn{border:none;border-radius:6px;padding:8px 16px;font-size:0.875rem;font-weight:600;cursor:pointer;color:white;transition:opacity 0.15s}
-.btn:hover{opacity:0.85}
-.btn:disabled{opacity:0.4;cursor:not-allowed}
-.btn-audit{background:var(--purple);padding:10px 24px;font-size:1rem}
-.btn-diagnose{background:var(--blue)}
-.btn-probe{background:var(--cyan)}
-.btn-reset{background:transparent;border:1px solid var(--red);color:var(--red);margin-left:auto}
-.btn-reset:hover{background:rgba(239,68,68,0.1)}
-
-/* Probe grid */
-.probe-row{display:flex;align-items:center;padding:4px 0;gap:8px}
-.probe-name{font-size:0.875rem;color:#e2e8f0;width:180px;flex-shrink:0}
-.probe-badge{padding:2px 10px;border-radius:4px;font-size:0.75rem;font-weight:600;min-width:70px;text-align:center;display:inline-block}
-.badge-pending{background:rgba(107,114,128,0.15);color:var(--gray);border:1px solid rgba(107,114,128,0.3)}
-.badge-running{background:rgba(245,158,11,0.15);color:var(--yellow);border:1px solid rgba(245,158,11,0.3);animation:pulse 1.5s infinite}
-.badge-open{background:rgba(34,197,94,0.15);color:var(--green);border:1px solid rgba(34,197,94,0.3)}
-.badge-closed{background:rgba(239,68,68,0.15);color:var(--red);border:1px solid rgba(239,68,68,0.3)}
-.probe-detail{font-size:0.7rem;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-
-/* Tables */
-table{width:100%;border-collapse:collapse}
-th{text-align:left;font-size:0.7rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.05em;padding:8px 12px;border-bottom:1px solid var(--border)}
-td{padding:8px 12px;border-bottom:1px solid rgba(51,65,85,0.5);font-size:0.85rem;color:var(--text)}
-tr:hover{background:rgba(51,65,85,0.3)}
-.badge-yes{background:rgba(34,197,94,0.15);color:var(--green);padding:2px 8px;border-radius:3px;font-weight:600;font-size:0.75rem}
-.badge-no{background:rgba(107,114,128,0.15);color:var(--gray);padding:2px 8px;border-radius:3px;font-weight:600;font-size:0.75rem}
-.badge-success{background:rgba(34,197,94,0.15);color:var(--green);padding:2px 8px;border-radius:3px;font-weight:600;font-size:0.75rem}
-.badge-fail{background:rgba(239,68,68,0.15);color:var(--red);padding:2px 8px;border-radius:3px;font-weight:600;font-size:0.75rem}
-.conf-high{color:var(--green);font-weight:600}
-.conf-medium{color:var(--yellow);font-weight:600}
-.conf-low{color:var(--cyan);font-weight:600}
-
-/* Severity badges */
-.sev-critical{background:rgba(239,68,68,0.15);color:var(--red);padding:2px 8px;border-radius:3px;font-size:0.75rem;font-weight:600}
-.sev-high{background:rgba(249,115,22,0.15);color:#f97316;padding:2px 8px;border-radius:3px;font-size:0.75rem;font-weight:600}
-.sev-medium{background:rgba(245,158,11,0.15);color:var(--yellow);padding:2px 8px;border-radius:3px;font-size:0.75rem;font-weight:600}
-.sev-low{background:rgba(6,182,212,0.15);color:var(--cyan);padding:2px 8px;border-radius:3px;font-size:0.75rem;font-weight:600}
-
-/* Active tunnel card */
-.tunnel-card{flex:none;width:320px;min-width:240px}
-.tunnel-inactive{font-size:0.875rem;color:var(--text-muted);margin-top:8px}
-.tunnel-method{font-size:0.875rem;font-weight:600;color:var(--green);margin-top:4px}
-.tunnel-proxy{font-size:0.8rem;color:var(--text-dim);font-family:monospace;margin-top:4px}
-
-/* Log panel */
-.log-area{background:var(--bg-input);border:1px solid var(--border);border-radius:6px;height:220px;overflow-y:auto;padding:8px 12px;font-family:'SF Mono','Fira Code',monospace;font-size:0.8rem;color:var(--green);white-space:pre-wrap;word-break:break-word}
-
-/* Portal status styling */
-.portal-captive{color:var(--red);font-weight:700}
-.portal-open{color:var(--green);font-weight:700}
-
-/* Animations */
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.5}}
-
-/* Responsive */
-@media(max-width:768px){
-  .row>*{min-width:100%}
-  .tunnel-card{width:100%}
-  .btn-reset{margin-left:0}
-  .header{flex-direction:column;gap:8px}
-}
-
-/* No JS fallback */
-noscript .noscript-msg{background:var(--bg-card);border:1px solid var(--yellow);border-radius:8px;padding:16px;margin:16px;color:var(--yellow);text-align:center}
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121d2e;--soft:#18263a;--line:#2b3c55;--text:#eef5ff;--muted:#a1b1c5;--green:#47d797;--blue:#75b5ff;--amber:#ffc567;--red:#ff8790}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button{font:inherit;cursor:pointer}button:disabled{cursor:not-allowed;opacity:.45}button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}.wrap{max-width:1050px;margin:auto;padding:24px}.top{display:flex;justify-content:space-between;gap:20px;align-items:center;margin-bottom:20px}.brand{font-size:30px;font-weight:800}.brand span{color:var(--green)}.local,.help,.muted{color:var(--muted)}.local{font-size:13px}.status{display:inline-block;padding:6px 11px;border:1px solid var(--line);border-radius:999px;font-size:12px;font-weight:700}.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;margin:14px 0}.hero{border-color:#39775f;background:#10271f}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.card h1,.card h2{margin:0 0 8px}.card h1{font-size:24px}.card h2{font-size:18px}.actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}.btn{border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--text);padding:10px 14px;font-weight:650}.primary{background:#16714d;border-color:#27966a}.secondary{background:#194a76}.danger{background:#662b37}.approve{background:#176b47}.notice,.warning,.error-text{padding:11px 13px;border-radius:8px;margin-top:10px}.notice{background:var(--soft)}.warning{background:#44371d;color:#ffe0a0}.error-text{color:var(--red)}.network,.capability,.report{display:flex;justify-content:space-between;gap:14px;align-items:center;border-top:1px solid var(--line);padding:12px 0}.network small,.capability small,.report small{display:block;color:var(--muted)}.pill{font-size:11px;font-weight:750;text-transform:uppercase;white-space:nowrap}.ready{color:var(--green)}.setup_required{color:var(--amber)}.unsupported,.closed{color:var(--red)}.hidden{display:none!important}.result{margin-top:10px}.facts{display:grid;grid-template-columns:150px 1fr;gap:8px}.facts dt{color:var(--muted)}.facts dd{margin:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#09101c;padding:14px;border-radius:8px;max-height:360px;overflow:auto}details.card>summary{cursor:pointer;font-weight:700}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;border-bottom:1px solid var(--line);padding:8px;vertical-align:top}.table-wrap{overflow:auto}.approval{border-color:var(--amber)}.footer{color:var(--muted);font-size:13px;padding:16px 0}@media(max-width:720px){.wrap{padding:14px}.grid{grid-template-columns:1fr}.top{align-items:flex-start}.facts{grid-template-columns:1fr}.network,.capability,.report{align-items:flex-start;flex-direction:column}}
 </style>
 </head>
 <body>
+<div class="wrap">
+<header class="top"><div><div class="brand">no<span>wifi</span></div><div class="local">Local only · works offline · no frontend downloads</div></div><span class="status" id="status">STARTING</span></header>
+<noscript><div class="card warning">JavaScript is required for local network controls.</div></noscript>
+<div id="action-error" class="error-text" role="alert"></div>
 
-<!-- Header -->
-<header class="header">
-  <div class="header-left">
-    <span class="logo"><span class="logo-no">no</span><span class="logo-wifi">wifi</span></span>
-    <span class="version">Go</span>
-    <span style="color:var(--border);font-size:1.2rem">|</span>
-    <span class="tagline">No WiFi? Now WiFi.</span>
-  </div>
-  <div class="header-right">
-    <span class="status-dot" id="status-dot" style="background:var(--gray)"></span>
-    <span class="status-label" id="status-label" style="color:var(--gray)">IDLE</span>
-  </div>
-</header>
+<section class="card hero">
+  <h1>Get connected</h1>
+  <p id="current">Checking this device…</p>
+  <p id="message" class="help">nowifi will explain the recommended next step before anything active runs.</p>
+  <div class="actions"><button class="btn primary" id="get-connected">Choose what to do</button><button class="btn danger" id="reset">Restore network settings</button></div>
+</section>
 
-<noscript>
-<div class="noscript-msg" style="background:var(--bg-card);border:1px solid var(--yellow);border-radius:8px;padding:16px;margin:16px;color:var(--yellow);text-align:center">
-  <strong>Dashboard requires JavaScript for real-time updates.</strong><br>
-  Use <code>nowifi diagnose</code> or <code>sudo nowifi</code> from the terminal instead.
+<section class="card">
+  <h2>Device readiness</h2>
+  <p class="help">Checked locally. Missing tools are installed while online, never while you are captive.</p>
+  <div id="readiness">Checking local capabilities…</div>
+  <div class="actions"><button class="btn secondary" id="privilege-install" hidden>Set up macOS network permissions…</button></div>
+  <p class="help">The macOS helper is installed only after administrator authorization and exposes fixed network operations, not shell execution.</p>
+</section>
+
+<section class="card" id="connect">
+  <h2>1. Choose your Wi-Fi network</h2>
+  <p class="help">Select only a network you own or are authorized to assess. nowifi never chooses the strongest network for you.</p>
+  <div class="actions"><button class="btn secondary" id="scan">Find nearby networks</button></div>
+  <div id="networks" class="muted">No scan results.</div>
+  <div id="selection" class="notice hidden"></div>
+  <div class="actions"><button class="btn primary" id="join" disabled>Join selected open network…</button><button class="btn primary" id="recover-button" disabled>Recover selected network password…</button><button class="btn secondary hidden" id="resume-button">Resume saved recovery</button></div>
+  <div class="warning" id="monitor-limit"></div>
+  <div id="connection-result" class="result"></div><div id="recovery-result" class="result"></div>
+</section>
+
+<section class="card">
+  <h2>2. Check the portal and try the recommended route</h2>
+  <p class="help">Read-only probes come first. Before an active method runs, you will see what it changes, whether it affects others, and whether it uses an external server.</p>
+  <div id="consent" class="notice"></div>
+  <div class="actions"><button class="btn primary" id="audit">Find a way online…</button><button class="btn secondary" id="diagnose">Read-only diagnosis</button><button class="btn" id="probe">Refresh probes</button></div>
+  <div id="tunnel" class="notice hidden"></div>
+</section>
+
+<section class="card approval hidden" id="approval-card" aria-live="polite">
+  <h2>Approve this active attempt</h2><p class="warning" id="approval-name"></p>
+  <dl class="facts"><dt>What it does</dt><dd id="approval-reason"></dd><dt>Possible side effects</dt><dd id="approval-risk"></dd><dt>Effect on others</dt><dd id="approval-victim"></dd><dt>Visibility to operator</dt><dd id="approval-detection"></dd><dt>External service</dt><dd id="approval-server"></dd></dl>
+  <div class="actions"><button class="btn approve" id="approve">Approve and run</button><button class="btn danger" id="deny">Skip this method</button></div>
+</section>
+
+<section class="card">
+  <h2>Unsolved-network reports</h2>
+  <p class="help"><span id="forensics">No pending reports</span>. Reports stay on this device until you export or approve submission.</p>
+  <div id="forensic-list" class="muted">No reports stored.</div>
+</section>
+
+<details class="card"><summary>Technical details</summary>
+  <h2>Protocol results</h2><div id="probes" class="muted">No probes yet.</div>
+  <h2>Method assessment</h2><div class="table-wrap"><table><thead><tr><th>Method</th><th>Status</th><th>Purpose / side effects</th><th>Other users</th><th>Detection</th></tr></thead><tbody id="methods"></tbody></table></div>
+  <div id="attempts"></div>
+  <h2>Local activity</h2><p class="help">Credentials in URLs and recovered Wi-Fi passwords are redacted.</p><pre id="log">No activity yet.</pre>
+</details>
+<div class="footer">nowifi cannot guarantee that a network operator will not detect an attempt. Risks are shown before active operations.</div>
 </div>
-</noscript>
-
-<main class="container">
-
-  <!-- Row 1: Network Overview + Portal Status -->
-  <div class="row">
-    <div class="card">
-      <div class="card-title">Network Overview</div>
-      <hr class="card-sep">
-      <div class="info-row"><span class="info-label">Interface</span><span class="info-value mono" id="interface">--</span></div>
-      <div class="info-row"><span class="info-label">SSID</span><span class="info-value" id="wifi-ssid">--</span></div>
-      <div class="info-row"><span class="info-label">BSSID</span><span class="info-value mono" id="wifi-bssid">--</span></div>
-      <div class="info-row">
-        <span class="info-label">Channel</span><span class="info-value" id="wifi-channel">--</span>
-        <span class="info-label" style="width:auto;margin-left:16px">Signal</span>
-        <span id="signal-display">--</span>
-      </div>
-      <hr class="card-sep" style="background:var(--bg)">
-      <div class="info-row"><span class="info-label">Gateway</span><span class="info-value mono" id="gateway">--</span></div>
-      <div class="info-row"><span class="info-label">MAC</span><span class="info-value mono" id="current-mac">--</span></div>
-      <div class="info-row"><span class="info-label">Original</span><span class="info-value mono" id="original-mac" style="color:var(--text-muted)">--</span></div>
-    </div>
-
-    <div class="card">
-      <div class="card-title">Portal Status</div>
-      <hr class="card-sep">
-      <div class="info-row"><span class="info-label">Detected</span><span class="info-value" id="portal-detected">--</span></div>
-      <div class="info-row"><span class="info-label">Type</span><span class="info-value" id="portal-type" style="color:var(--text-dim)">--</span></div>
-      <div class="info-row"><span class="info-label">Vendor</span><span class="info-value" id="portal-vendor" style="color:var(--text-dim)">--</span></div>
-      <div class="info-row"><span class="info-label">Auth</span><span class="info-value" id="portal-auth" style="color:var(--text-dim)">--</span></div>
-      <div class="info-row"><span class="info-label">Login</span><span class="info-value" id="portal-url" style="overflow-wrap:anywhere">--</span></div>
-      <div id="portal-summary" style="color:var(--text-dim);font-size:0.85rem;margin-top:8px"></div>
-    </div>
-  </div>
-
-  <!-- Row 2: Action Buttons -->
-  <div class="card">
-    <div class="actions">
-      <button class="btn btn-audit" id="btn-audit" title="Refresh network and portal status" onclick="doAction('check')">Check Connection</button>
-      <button class="btn btn-diagnose" id="btn-diagnose" onclick="doAction('diagnose')">Diagnose</button>
-      <button class="btn btn-probe" id="btn-probe" onclick="doAction('probe')">Probe Only</button>
-      <button class="btn btn-reset" id="btn-reset" title="Clear the results shown here. Network settings are not changed." onclick="doAction('clear')">Clear Results</button>
-    </div>
-    <div style="color:var(--text-muted);font-size:0.85rem;margin-top:10px">This dashboard is read-only. To change network settings, use <code>sudo nowifi</code> or <code>sudo nowifi reset</code> in a terminal.</div>
-  </div>
-
-  <!-- Row 3: Probes + Configured Servers -->
-  <div class="row">
-    <div class="card" style="min-width:420px">
-      <div class="card-title">Protocol Probes</div>
-      <hr class="card-sep">
-      <div id="probes-container">
-        <!-- Populated by JS, with noscript fallback -->
-        <div class="probe-row"><span class="probe-name">DNS (UDP/53)</span><span class="probe-badge badge-pending" id="probe-dns">PENDING</span><span class="probe-detail" id="probe-dns-detail"></span></div>
-        <div class="probe-row"><span class="probe-name">ICMP (ping)</span><span class="probe-badge badge-pending" id="probe-icmp">PENDING</span><span class="probe-detail" id="probe-icmp-detail"></span></div>
-        <div class="probe-row"><span class="probe-name">IPv6</span><span class="probe-badge badge-pending" id="probe-ipv6">PENDING</span><span class="probe-detail" id="probe-ipv6-detail"></span></div>
-        <div class="probe-row"><span class="probe-name">HTTPS (Cloudflare)</span><span class="probe-badge badge-pending" id="probe-cloudflare">PENDING</span><span class="probe-detail" id="probe-cloudflare-detail"></span></div>
-        <div class="probe-row"><span class="probe-name">QUIC (UDP/443)</span><span class="probe-badge badge-pending" id="probe-quic">PENDING</span><span class="probe-detail" id="probe-quic-detail"></span></div>
-        <div class="probe-row"><span class="probe-name">NTP (UDP/123)</span><span class="probe-badge badge-pending" id="probe-ntp">PENDING</span><span class="probe-detail" id="probe-ntp-detail"></span></div>
-        <div class="probe-row"><span class="probe-name">DoH (HTTPS)</span><span class="probe-badge badge-pending" id="probe-doh">PENDING</span><span class="probe-detail" id="probe-doh-detail"></span></div>
-        <div class="probe-row"><span class="probe-name">Whitelist domains</span><span class="probe-badge badge-pending" id="probe-whitelists">PENDING</span><span class="probe-detail" id="probe-whitelists-detail"></span></div>
-        <div class="probe-row"><span class="probe-name">Open ports</span><span class="probe-badge badge-pending" id="probe-ports">PENDING</span><span class="probe-detail" id="probe-ports-detail"></span></div>
-        <div class="probe-row"><span class="probe-name">Tunnel server</span><span class="probe-badge badge-pending" id="probe-tunnel_server">PENDING</span><span class="probe-detail" id="probe-tunnel_server-detail"></span></div>
-      </div>
-    </div>
-
-    <div class="card tunnel-card">
-      <div class="card-title">Configured Servers</div>
-      <hr class="card-sep">
-      <div id="tunnel-info">
-        <div class="tunnel-inactive">No servers configured</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Row 4: Bypass Method Feasibility -->
-  <div class="card">
-    <div class="card-title">Bypass Method Feasibility</div>
-    <div class="card-subtitle">Read-only assessment -- nothing exploited</div>
-    <hr class="card-sep">
-    <div style="overflow-x:auto">
-      <table id="methods-table">
-        <thead>
-          <tr>
-            <th style="width:40px;text-align:right">#</th>
-            <th>Method</th>
-            <th style="text-align:center">Feasible</th>
-            <th style="text-align:center">Conf.</th>
-            <th>Reason</th>
-            <th>Risk</th>
-          </tr>
-        </thead>
-        <tbody id="methods-body">
-          <tr><td colspan="6" style="color:var(--text-muted);text-align:center;padding:24px">Run Diagnose to assess methods</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <!-- Row 6: Live Log -->
-  <div class="card">
-    <div class="card-title">Live Log</div>
-    <hr class="card-sep">
-    <div class="log-area" id="log-area"></div>
-  </div>
-
-</main>
-
 <script>
-// Status color map
-const STATUS_COLORS = {
-  idle: '#6b7280', checking: '#f59e0b', probing: '#f59e0b',
-  diagnosing: '#3b82f6', error: '#ef4444'
-};
-
-// Badge rendering
-function badgeHTML(status) {
-  const labels = {pending:'PENDING', running:'PROBING...', open:'OPEN', closed:'CLOSED', skipped:'SKIPPED'};
-  const cls = {skipped:'badge-pending', pending:'badge-pending', running:'badge-running', open:'badge-open', closed:'badge-closed'};
-  return '<span class="probe-badge '+(cls[status]||'badge-pending')+'">'+(labels[status]||'?')+'</span>';
+'use strict';
+let csrfToken='',latest=null,pollBusy=false;
+const $=id=>document.getElementById(id);
+const text=(id,value)=>{$(id).textContent=value||'—';};
+function node(tag,cls,value){const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=value;return n;}
+function busy(){return latest&&!['idle','error'].includes(latest.status);}
+async function refresh(){if(pollBusy)return;pollBusy=true;try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)return;latest=await r.json();csrfToken=latest.csrf_token;render();}catch(_){}finally{pollBusy=false;}}
+async function post(path,body){$('action-error').textContent='';if(!csrfToken)throw new Error('Local security token is not ready.');const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Nowifi-CSRF':csrfToken},body:JSON.stringify(body||{})});if(!r.ok)throw new Error((await r.text()).trim()||'Request failed');await refresh();}
+function report(fn){return async()=>{try{await fn();}catch(e){$('action-error').textContent=e.message;}};}
+function renderAction(id,a){const b=$(id);b.replaceChildren();if(a)b.append(node('div',a.status==='complete'?'notice':a.status==='error'?'error-text':'warning',a.message||a.status));}
+function renderNetworks(){const b=$('networks');b.replaceChildren();for(const n of latest.networks||[]){const row=node('div','network');const info=node('div');info.append(node('strong','',n.ssid),node('small','',(n.open?'Open':n.security||'Protected')+' · channel '+(n.channel||'?')+' · signal '+n.signal+' dBm'));const choose=node('button','btn','Select');choose.disabled=busy();choose.onclick=report(async()=>post('/api/networks/select',{ssid:n.ssid,bssid:n.bssid}));row.append(info,choose);b.append(row);}if(!(latest.networks||[]).length)b.textContent='No visible networks in the latest scan.';}
+function renderReadiness(){
+  const b=$('readiness');b.replaceChildren();const p=latest.preflight;
+  $('privilege-install').hidden=!!(p&&p.privileged);$('privilege-install').disabled=busy();
+  if(!p){b.textContent='Local readiness is unavailable.';return;}
+  const issues=(p.capabilities||[]).filter(c=>c.status!=='ready');
+  const primary=issues.filter(c=>c.id==='privileges'||c.id==='monitor_mode');
+  b.append(node('p',primary.length?'warning':'notice',primary.length?'Action needed for the highlighted capabilities.':'Core readiness checks passed. Optional methods may still need setup.'));
+  for(const c of primary){const row=node('div','capability');const info=node('div');info.append(node('strong','',c.name),node('small','',c.summary+(c.action?' '+c.action:'')));row.append(info,node('span','pill '+c.status,c.status.replace('_',' ')));b.append(row);}
+  const optional=issues.filter(c=>!primary.includes(c));
+  if(optional.length){const details=node('details');details.append(node('summary','',optional.length+' optional setup item(s)'));details.append(node('p','help','These do not prevent the recommended available methods from running. Install supported tools while online with nowifi tools install --all.'));details.append(node('p','muted',optional.map(c=>c.name).join(', ')));b.append(details);}
 }
-
-// Signal bars
-function signalHTML(rssi) {
-  const heights = [6,10,14,18];
-  let bars = 0, color = '#6b7280';
-  if (rssi >= -50) { bars=4; color='#22c55e'; }
-  else if (rssi >= -60) { bars=3; color='#84cc16'; }
-  else if (rssi >= -70) { bars=2; color='#f59e0b'; }
-  else if (rssi >= -80) { bars=1; color='#ef4444'; }
-  let html = '<span class="signal-bars">';
-  for (let i=0; i<4; i++) {
-    const c = i < bars ? color : '#334155';
-    html += '<span class="signal-bar" style="height:'+heights[i]+'px;background:'+c+'"></span>';
-  }
-  html += '</span><span class="signal-rssi">'+rssi+' dBm</span>';
-  return html;
-}
-
-// Confidence class
-function confClass(c) {
-  if (c === 'HIGH') return 'conf-high';
-  if (c === 'MEDIUM') return 'conf-medium';
-  return 'conf-low';
-}
-
-const TOKEN = '__NOWIFI_TOKEN__';
-
-function esc(v) {
-  return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
-
-function setText(id, v) { document.getElementById(id).textContent = v || '--'; }
-
-let lastLog = '';
-let lastLink = null;
-
-function setPortalLink(el, link) {
-  if (link === lastLink) return;
-  lastLink = link;
-  el.textContent = link || '--';
-  if (/^https?:\/\//i.test(link)) {
-    const a = document.createElement('a');
-    a.href = link;
-    a.textContent = link;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    a.style.color = '#60a5fa';
-    el.textContent = '';
-    el.appendChild(a);
-  }
-}
-let polling = null;
-
-function updateUI(data) {
-  // Status indicator
-  const color = STATUS_COLORS[data.status] || '#6b7280';
-  document.getElementById('status-dot').style.background = color;
-  const lbl = document.getElementById('status-label');
-  lbl.textContent = (data.status || 'idle').toUpperCase();
-  lbl.style.color = color;
-
-  // Enable/disable buttons based on status
-  const busy = data.status !== 'idle' && data.status !== 'error';
-  document.getElementById('btn-audit').disabled = busy;
-  document.getElementById('btn-diagnose').disabled = busy;
-  document.getElementById('btn-probe').disabled = busy;
-  document.getElementById('btn-reset').disabled = busy;
-
-  // WiFi info
-  setText('interface', data.interface);
-  setText('wifi-ssid', data.ssid);
-  setText('wifi-bssid', data.bssid);
-  setText('wifi-channel', data.channel);
-  if (data.rssi && data.rssi !== -99) {
-    document.getElementById('signal-display').innerHTML = signalHTML(data.rssi);
-  } else {
-    setText('signal-display', '');
-  }
-  setText('gateway', data.gateway);
-  const macEl = document.getElementById('current-mac');
-  macEl.textContent = data.current_mac || '--';
-  macEl.classList.toggle('spoofed', !!(data.original_mac && data.current_mac && data.current_mac !== data.original_mac));
-  setText('original-mac', data.original_mac);
-
-  // Portal
-  const det = document.getElementById('portal-detected');
-  const urlEl = document.getElementById('portal-url');
-  if (data.portal) {
-    const labels = {online:'Online', offline:'Offline', blocked:'Blocked', login_required:'CAPTIVE PORTAL'};
-    det.textContent = labels[data.portal.connection] || (data.portal.is_captive ? 'CAPTIVE PORTAL' : 'No portal');
-    det.className = 'info-value ' + (data.portal.connection === 'online' ? 'portal-open' : 'portal-captive');
-    document.getElementById('portal-type').textContent = data.portal.type || '--';
-    document.getElementById('portal-vendor').textContent = data.portal.vendor || 'Unknown';
-    const auth = data.portal.auth_methods;
-    document.getElementById('portal-auth').textContent = (auth && auth.length) ? auth.join(', ') : 'N/A';
-    document.getElementById('portal-summary').textContent = data.portal.summary || '';
-    setPortalLink(urlEl, data.portal.portal_url || '');
-  } else {
-    det.className = 'info-value';
-    for (const id of ['portal-detected','portal-type','portal-vendor','portal-auth']) {
-      document.getElementById(id).textContent = '--';
-    }
-    document.getElementById('portal-summary').textContent = '';
-    setPortalLink(urlEl, '');
-  }
-
-  // Probes
-  if (data.probes) {
-    const keys = ['dns','icmp','ipv6','cloudflare','quic','ntp','doh','whitelists','ports','tunnel_server'];
-    for (const key of keys) {
-      const p = data.probes[key] || {status:'pending', details:''};
-      const el = document.getElementById('probe-'+key);
-      const detEl = document.getElementById('probe-'+key+'-detail');
-      if (el && p) {
-        el.outerHTML = '<span class="probe-badge" id="probe-'+key+'">'+badgeHTML(p.status)+'</span>';
-        // Re-set the badge (outerHTML replaces element)
-        const newEl = document.getElementById('probe-'+key);
-        if (newEl) newEl.innerHTML = badgeHTML(p.status);
-      }
-      if (detEl && p) detEl.textContent = p.details || '';
-    }
-  }
-
-  // Configured servers
-  const tunnelDiv = document.getElementById('tunnel-info');
-  if (data.servers && data.servers.length > 0) {
-    tunnelDiv.innerHTML = data.servers.map(s =>
-      '<div style="margin-bottom:10px"><div class="tunnel-method">'+esc(s.name)+'</div>' +
-      '<div class="tunnel-proxy" style="overflow-wrap:anywhere">'+esc(s.host)+'</div></div>').join('');
-  } else {
-    tunnelDiv.innerHTML = '<div class="tunnel-inactive">No servers configured. Add one with <code>nowifi setup</code>.</div>';
-  }
-
-  // Methods table
-  if (data.methods && data.methods.length > 0) {
-    let rows = '';
-    for (const m of data.methods) {
-      const fBadge = m.feasible
-        ? '<span class="badge-yes">YES</span>'
-        : '<span class="badge-no">NO</span>';
-      rows += '<tr>' +
-        '<td style="text-align:right;color:var(--text-muted)">'+m.number+'</td>' +
-        '<td>'+esc(m.name)+(m.labels ? '<div style="color:var(--text-muted);font-size:0.8em">'+esc(m.labels)+'</div>' : '')+'</td>' +
-        '<td style="text-align:center">'+fBadge+'</td>' +
-        '<td style="text-align:center"><span class="'+confClass(m.confidence)+'">'+esc(m.confidence)+'</span></td>' +
-        '<td style="color:var(--text-dim)">'+esc(m.reason)+'</td>' +
-        '<td style="color:var(--text-muted)">'+esc(m.risk)+'</td>' +
-        '</tr>';
-    }
-    document.getElementById('methods-body').innerHTML = rows;
-  } else {
-    document.getElementById('methods-body').innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;padding:24px">Run Diagnose to assess methods</td></tr>';
-  }
-
-  // Log
-  const logArea = document.getElementById('log-area');
-  const log = (data.log || []).join('\n');
-  if (log !== lastLog) {
-    logArea.textContent = log;
-    lastLog = log;
-    logArea.scrollTop = logArea.scrollHeight;
-  }
-}
-
-// Polling
-function startPolling() {
-  if (polling) return;
-  polling = setInterval(async () => {
-    try {
-      const resp = await fetch('/api/state');
-      if (resp.ok) {
-        const data = await resp.json();
-        updateUI(data);
-      }
-    } catch (e) {
-      // Server unreachable, ignore
-    }
-  }, 500);
-}
-
-// Action handler
-async function doAction(action) {
-  try {
-    const resp = await fetch('/api/'+action, {method: 'POST', headers: {'X-Nowifi-Token': TOKEN}});
-    if (!resp.ok && resp.status === 409) {
-      // Already busy
-    }
-  } catch (e) {
-    console.error('Action failed:', e);
-  }
-}
-
-// Start on load
-document.addEventListener('DOMContentLoaded', () => {
-  startPolling();
-  // Initial fetch
-  fetch('/api/state').then(r => r.json()).then(updateUI).catch(() => {});
-});
+function renderApproval(){const a=latest.pending_approval;$('approval-card').classList.toggle('hidden',!a);$('approve').disabled=!a;$('deny').disabled=!a;if(!a)return;text('approval-name',a.name);text('approval-reason',a.reason);text('approval-risk',a.risk);text('approval-victim',a.victim_impact);text('approval-detection',a.detection_risk);text('approval-server',a.requires_server?'Uses your configured external service; credentials stay hidden':'No external service required');}
+function cell(row,value){row.append(node('td','',value));}
+function renderTechnical(){const p=$('probes');p.replaceChildren();for(const [name,v] of Object.entries(latest.probes||{})){const row=node('div','network');row.append(node('span','',name+(v.details?' · '+v.details:'')),node('span','pill '+(v.status==='open'?'ready':'closed'),v.status));p.append(row);}if(!Object.keys(latest.probes||{}).length)p.textContent='No probes yet.';const m=$('methods');m.replaceChildren();for(const v of latest.methods||[]){const row=node('tr');cell(row,v.name);cell(row,v.feasible?'Available':'Not available');cell(row,(v.reason||'')+' '+(v.risk||''));cell(row,v.victim_impact);cell(row,v.detection_risk);m.append(row);}const a=$('attempts');a.replaceChildren();for(const v of latest.bypasses||[]){a.append(node('div','notice',v.method+': '+(v.success?'Succeeded':'Not successful')+' · '+v.details));}}
+function renderReports(){text('forensics',latest.pending_forensics+' pending offline report(s)');const b=$('forensic-list');b.replaceChildren();for(const r of latest.forensics||[]){const row=node('div','report');const info=node('div');info.append(node('strong','',r.ssid||'Unsolved network'),node('small','',r.summary));const actions=node('div','actions');const preview=node('button','btn','Preview');preview.onclick=report(async()=>{const response=await fetch('/api/forensics/preview?id='+encodeURIComponent(r.id),{cache:'no-store'});if(!response.ok)throw new Error('Preview unavailable');const data=await response.json();const pre=node('pre','',JSON.stringify(data,null,2));info.append(pre);preview.disabled=true;});const exp=node('button','btn','Export to Downloads');exp.onclick=report(async()=>{if(confirm('Export a sanitized JSON copy to Downloads?'))await post('/api/forensics/export',{id:r.id,confirm:true});});const del=node('button','btn danger','Delete');del.onclick=report(async()=>{if(confirm('Permanently delete this local report?'))await post('/api/forensics/delete',{id:r.id,confirm:true});});actions.append(preview,exp,del);if(!r.submitted){const sub=node('button','btn','Submit when online');sub.onclick=report(async()=>{if(confirm('Submit the sanitized report to the public project issue tracker? Review the preview first.'))await post('/api/forensics/submit',{id:r.id,confirm:true});});actions.append(sub);}row.append(info,actions);b.append(row);}if(!(latest.forensics||[]).length)b.textContent='No reports stored.';}
+function render(){text('status',(latest.status||'idle').toUpperCase());text('message',latest.message);$('current').textContent=latest.ssid?'Connected to '+latest.ssid:'No Wi-Fi connection selected.';text('monitor-limit',latest.monitor_limit);const c=latest.consent||{};$('consent').textContent='Terms acceptance: '+!!c.auto_accept_terms+' · registration: '+!!c.auto_register+' · methods affecting others: '+!!c.allow_disruption+'. Active attempts still require approval.';renderNetworks();renderReadiness();renderApproval();renderTechnical();renderReports();renderAction('connection-result',latest.connection);renderAction('recovery-result',latest.recovery);const selected=(latest.networks||[]).find(n=>n.ssid===latest.selected_ssid&&n.bssid.toLowerCase()===latest.selected_bssid.toLowerCase());$('selection').classList.toggle('hidden',!selected);if(selected)$('selection').textContent='Selected '+selected.ssid+'. Review and confirm an action.';$('scan').disabled=busy()||!!latest.ssid;$('join').disabled=busy()||!selected||!selected.open;$('recover-button').disabled=busy()||!selected||selected.open;$('resume-button').classList.toggle('hidden',!latest.resume_available);$('resume-button').disabled=busy()||!selected;$('audit').disabled=busy();$('diagnose').disabled=busy();$('probe').disabled=busy();$('reset').disabled=busy()&&latest.status!=='active';$('tunnel').classList.toggle('hidden',!latest.active_tunnel);if(latest.active_tunnel)$('tunnel').textContent='Verified connection active · '+latest.active_tunnel.method;$('log').textContent=(latest.log||[]).join('\n')||'No activity yet.';}
+$('get-connected').onclick=()=>{const target=latest&&latest.ssid?$('audit'):$('connect');target.scrollIntoView({behavior:'smooth',block:'start'});};
+$('scan').onclick=report(async()=>post('/api/networks/scan'));
+$('audit').onclick=report(async()=>{if(confirm('Run read-only probes, then ask before each feasible active method?'))await post('/api/audit',{confirm:true});});
+$('diagnose').onclick=report(async()=>post('/api/diagnose'));
+$('probe').onclick=report(async()=>post('/api/probe'));
+$('privilege-install').onclick=report(async()=>{if(confirm('Install the fixed macOS network helper? macOS will request administrator authorization. It permits scanning, joining, passive recovery, proxy changes, and cleanup.'))await post('/api/privilege/install',{confirm:true});});
+$('join').onclick=report(async()=>{if(confirm('Join the selected open network '+latest.selected_ssid+'?'))await post('/api/connect',{ssid:latest.selected_ssid,bssid:latest.selected_bssid,confirm:true});});
+$('recover-button').onclick=report(async()=>{if(confirm('Use passive capture and offline password auditing only for '+latest.selected_ssid+'? No deauthentication, WPS, or online guessing.'))await post('/api/recover',{ssid:latest.selected_ssid,bssid:latest.selected_bssid,confirm:true});});
+$('resume-button').onclick=report(async()=>{if(confirm('Resume offline auditing from the preserved capture without new radio capture?'))await post('/api/recover',{ssid:latest.selected_ssid,bssid:latest.selected_bssid,confirm:true,resume:true});});
+$('approve').onclick=report(async()=>post('/api/approval',{id:latest.pending_approval.id,approve:true}));
+$('deny').onclick=report(async()=>post('/api/approval',{id:latest.pending_approval.id,approve:false}));
+$('reset').onclick=report(async()=>{if(confirm('Restore local network changes? On macOS this also flushes DNS and temporarily turns Wi-Fi off and on.'))await post('/api/reset',{confirm:true});});
+refresh();setInterval(refresh,1500);
 </script>
 </body>
 </html>

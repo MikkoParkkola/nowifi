@@ -17,7 +17,7 @@ It walks the ladder and stops at the first rung that restores real internet:
    while authed: `pong from spark via DERP(ams)`.* No server setup — spark is
    already an exit node. This is the most likely whole-flight win because it
    rides :443, which captive portals usually leave open.
-2. **`nowifi`** auto-bypass (your tool, 43 techniques, Panasonic-ordered:
+2. **`nowifi`** auto-bypass (47 techniques; review and approve active attempts:
    mac_clone_idle → dns_tunnel → doh → ntp → quic).
 3. **MAC-clone an idle paid device** — 26 were on the subnet; inherits a session.
 4. **iodine DNS tunnel** — needs your iodined server (see prereqs).
