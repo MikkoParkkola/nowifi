@@ -5,28 +5,28 @@
 class Nowifi < Formula
   desc "Captive portal bypass and Wi-Fi password recovery for macOS and Linux"
   homepage "https://github.com/MikkoParkkola/nowifi"
-  version "0.16.4"
+  version "0.17.0"
   license "AGPL-3.0-or-later"
 
   on_macos do
     on_arm do
-      url "https://github.com/MikkoParkkola/nowifi/releases/download/v0.16.4/nowifi-darwin-arm64.tar.gz"
-      sha256 "1cafe94a3ce04a1b47de5ee38afb43052aad201e7b0b5d6f3beabb08d2cbc474"
+      url "https://github.com/MikkoParkkola/nowifi/releases/download/v0.17.0/nowifi-darwin-arm64.tar.gz"
+      sha256 "b7435005837ae28b68d7f5f149a0e29a2d236f4cbb363ed5f2da867272b6e3e8"
     end
     on_intel do
-      url "https://github.com/MikkoParkkola/nowifi/releases/download/v0.16.4/nowifi-darwin-amd64.tar.gz"
-      sha256 "1b5e7fc79a7fd56f453574432e9a13835c06a0e76de7f4397bffb75473a3c01a"
+      url "https://github.com/MikkoParkkola/nowifi/releases/download/v0.17.0/nowifi-darwin-amd64.tar.gz"
+      sha256 "25817afc66fe90ebafc576ec6b7e0869f2dca44f4a0bc2bbdd4903013388c272"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/MikkoParkkola/nowifi/releases/download/v0.16.4/nowifi-linux-arm64.tar.gz"
-      sha256 "a2b667b29371a42132dce30a0c5d2d01f92d53f8f246f9c1e9caed2f8170f849"
+      url "https://github.com/MikkoParkkola/nowifi/releases/download/v0.17.0/nowifi-linux-arm64.tar.gz"
+      sha256 "5e44588edaeefeaf28429c0b9928ef2a45bbfd062261a926d4da46782dd5ca18"
     end
     on_intel do
-      url "https://github.com/MikkoParkkola/nowifi/releases/download/v0.16.4/nowifi-linux-amd64.tar.gz"
-      sha256 "6e3646d7659b9965cde9b773cfc385380e250d70889f33e6125aa2c19b018eba"
+      url "https://github.com/MikkoParkkola/nowifi/releases/download/v0.17.0/nowifi-linux-amd64.tar.gz"
+      sha256 "09c28b737702e93df40e61be6f78835d286732ed3e2d0ce113239fda1038db66"
     end
   end
 

@@ -34,7 +34,8 @@ sudo nowifi watch                  # Maintain access (auto-reconnect on session 
 nowifi score                       # Grade nearby networks A-F
 nowifi tools                       # Show installed/missing external tools
 nowifi crack --resume                # Resume offline auditing from a saved capture
-nowifi report list                   # Inspect local sanitized forensic reports
+nowifi report --list                 # List local pending forensic reports
+nowifi report preview <id>           # Preview a sanitized local report
 sudo nowifi privilege install        # Install fixed macOS helper with approval
 nowifi server create               # Create tunnel server (CF Worker or VPS)
 nowifi doctor                      # System health check

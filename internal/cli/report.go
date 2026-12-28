@@ -4,18 +4,70 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/MikkoParkkola/nowifi/internal/failreport"
 	"github.com/spf13/cobra"
 )
 
 var (
-	reportList   bool
-	reportDryRun bool
-	reportYes    bool
+	reportList      bool
+	reportDryRun    bool
+	reportYes       bool
+	reportDeleteYes bool
 )
+
+var reportPreviewCmd = &cobra.Command{
+	Use:   "preview <report-id>",
+	Short: "Print a sanitized forensic report without uploading it",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		pkg, _, err := failreport.Preview(args[0])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(pkg)
+	},
+}
+
+var reportExportCmd = &cobra.Command{
+	Use:   "export <report-id> [destination.json]",
+	Short: "Export a sanitized forensic report to a new local file",
+	Args:  cobra.RangeArgs(1, 2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		destination := ""
+		if len(args) == 2 {
+			destination = args[1]
+		} else {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			destination = filepath.Join(home, "Downloads")
+		}
+		path, err := failreport.Export(args[0], destination)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), path)
+		return err
+	},
+}
+
+var reportDeleteCmd = &cobra.Command{
+	Use:   "delete <report-id>",
+	Short: "Delete a queued local forensic report after confirmation",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if !reportDeleteYes {
+			return fmt.Errorf("deletion requires --yes after reviewing the report ID")
+		}
+		return failreport.Delete(args[0])
+	},
+}
 
 var reportCmd = &cobra.Command{
 	Use:   "report",
@@ -44,6 +96,8 @@ func init() {
 	reportCmd.Flags().BoolVar(&reportList, "list", false, "List pending reports without submitting")
 	reportCmd.Flags().BoolVar(&reportDryRun, "dry-run", false, "Print the sanitized issue body without submitting")
 	reportCmd.Flags().BoolVarP(&reportYes, "yes", "y", false, "Submit all pending reports without prompting")
+	reportDeleteCmd.Flags().BoolVar(&reportDeleteYes, "yes", false, "Confirm deletion of this exact report ID")
+	reportCmd.AddCommand(reportPreviewCmd, reportExportCmd, reportDeleteCmd)
 }
 
 func runReport(cmd *cobra.Command, args []string) {

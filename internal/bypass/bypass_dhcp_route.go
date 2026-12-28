@@ -48,10 +48,13 @@ var (
 )
 
 // dhcpRouteCleanup removes the DHCP-advertised route when the session ends.
-type dhcpRouteCleanup struct{ cidr string }
+type dhcpRouteCleanup struct {
+	cidr   string
+	delete func(string) error
+}
 
 func (c dhcpRouteCleanup) Close() error {
-	return platformDeleteRoute(c.cidr)
+	return c.delete(c.cidr)
 }
 
 // tryDHCPRouteBypass attempts the Wave 21 #23 technique. Returns a Result
@@ -101,7 +104,7 @@ func tryDHCPRouteBypass(config *Config, _ *ProbeResults) Result {
 				fmt.Sprintf("DHCP-advertised route %s via %s bypasses portal filter. "+
 					"Internet reachable via this path without authentication.",
 					route.CIDR, route.Gateway),
-				withCleanupCloser(dhcpRouteCleanup{cidr: route.CIDR}),
+				withCleanupCloser(dhcpRouteCleanup{cidr: route.CIDR, delete: deleteRoute}),
 			)
 		}
 

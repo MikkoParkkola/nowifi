@@ -83,7 +83,7 @@ That is it. `nowifi` checks for working internet, probes once, selects feasible 
 
 **Smart Cracking (4)**: Common passwords, numeric mask, word+number rules, online brute force.
 
-Techniques run in order of power. The tool stops on the first success. 19 portal techniques need a server, 10 only report findings, and 4 that affect others are opt-in. Run `nowifi techniques` for details.
+Techniques run in order of power. The tool stops on the first success. 21 portal techniques need a server, 10 only report findings, and 4 that affect others are opt-in. Run `nowifi techniques` for details.
 
 ## Server Modes
 
