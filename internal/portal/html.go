@@ -41,15 +41,16 @@ type portalPage struct {
 }
 
 var (
-	socialRE      = regexp.MustCompile(`(?i)(google.*sign.?in|facebook.*login|sign.?in with|accounts\.google\.com|facebook\.com/dialog|\boauth\b|\bsaml\b|openid)`)
-	roomCodeRE    = regexp.MustCompile(`(?i)(room.?number|room.?no|access.?code|voucher)`)
-	captchaRE     = regexp.MustCompile(`(?i)\b(captcha|recaptcha|hcaptcha|turnstile)\b`)
-	otpRE         = regexp.MustCompile(`(?i)\b(otp|2fa|mfa|one[- ]time (code|passcode|password)|verification code|sms code)\b`)
-	paymentRE     = regexp.MustCompile(`(?i)\b(payment|purchase|checkout|billing|credit card|debit card|card number|cvv|cvc|iban)\b`)
-	acceptTermsRE = regexp.MustCompile(`(?i)((accept|agree).{0,80}(terms|conditions)|(terms|conditions).{0,80}(accept|agree))`)
-	freeAccessRE  = regexp.MustCompile(`(?i)\b(free|complimentary)\b.{0,50}\b(trial|access|internet|wi-?fi)\b|\b(trial|access)\b.{0,50}\b(free|complimentary)\b`)
-	termsFieldRE  = regexp.MustCompile(`(?i)(terms|conditions|accept|agree)`)
-	emailFieldRE  = regexp.MustCompile(`(?i)(^|[^a-z])e[-_]?mail([^a-z]|$)`)
+	socialRE        = regexp.MustCompile(`(?i)(google.*sign.?in|facebook.*login|sign.?in with|accounts\.google\.com|facebook\.com/dialog|\boauth\b|\bsaml\b|openid)`)
+	roomCodeRE      = regexp.MustCompile(`(?i)(room.?number|room.?no|access.?code|voucher)`)
+	captchaRE       = regexp.MustCompile(`(?i)\b(captcha|recaptcha|hcaptcha|turnstile)\b`)
+	otpRE           = regexp.MustCompile(`(?i)\b(otp|2fa|mfa|one[- ]time (code|passcode|password)|verification code|sms code)\b`)
+	paymentRE       = regexp.MustCompile(`(?i)\b(payment|purchase|checkout|billing|credit card|debit card|card number|cvv|cvc|iban)\b`)
+	acceptTermsRE   = regexp.MustCompile(`(?i)((accept|agree).{0,80}(terms|conditions)|(terms|conditions).{0,80}(accept|agree))`)
+	freeAccessRE    = regexp.MustCompile(`(?i)\b(free|complimentary)\b.{0,50}\b(trial|access|internet|wi-?fi)\b|\b(trial|access)\b.{0,50}\b(free|complimentary)\b`)
+	termsFieldRE    = regexp.MustCompile(`(?i)(terms|conditions|accept|agree)`)
+	emailFieldRE    = regexp.MustCompile(`(?i)(^|[^a-z])e[-_]?mail([^a-z]|$)`)
+	usernameFieldRE = regexp.MustCompile(`(^|[^a-z])(user(name)?|login|account|member|sign.?in)([^a-z]|$)`)
 )
 
 func parsePage(body, baseURL string) (portalPage, error) {

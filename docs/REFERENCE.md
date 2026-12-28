@@ -120,6 +120,22 @@ Launch the macOS menubar app with the web dashboard (native macOS source builds 
 
 - `--port`: Dashboard listen port
 
+### `nowifi portal`
+
+Save or forget portal credentials for automatic re-login
+
+### `nowifi portal forget`
+
+Remove stored portal credentials
+
+### `nowifi portal list`
+
+Show which networks have stored portal credentials
+
+### `nowifi portal login`
+
+Verify and store the login for the current captive portal
+
 ### `nowifi preflight`
 
 Check offline readiness without contacting the network
@@ -278,6 +294,10 @@ Interactive first-time setup wizard
 
 - `--wizard`: Guide optional endpoints, consent, safety, and offline wordlist setup
 
+### `nowifi status`
+
+Show whether you are connected and what to do next
+
 ### `nowifi techniques`
 
 List portal techniques and what each one needs
@@ -325,6 +345,12 @@ Install all supported tools while online
 Launch the web dashboard
 
 - `--port`: Dashboard listen port
+
+### `nowifi update`
+
+Update nowifi to the latest release
+
+- `--yes`: Update without an interactive confirmation
 
 ### `nowifi watch`
 

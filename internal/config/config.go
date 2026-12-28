@@ -38,9 +38,9 @@ type Config struct {
 	// so the dashboard wizard stops prompting on every start.
 	SetupDone bool `json:"setup_done"`
 
-	SSHServer       string `json:"ssh_server,omitempty"`
-	UpstreamProxy   string `json:"upstream_proxy,omitempty"`
-	Wordlist        string `json:"wordlist,omitempty"`
+	SSHServer     string `json:"ssh_server,omitempty"`
+	UpstreamProxy string `json:"upstream_proxy,omitempty"`
+	Wordlist      string `json:"wordlist,omitempty"`
 
 	// Wave 21-22 server URLs (persisted for zero-config reuse).
 	WSServer        string `json:"ws_server,omitempty"`

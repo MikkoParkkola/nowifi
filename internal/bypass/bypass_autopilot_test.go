@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
+	"github.com/MikkoParkkola/nowifi/internal/telemetry"
 )
 
 func TestAutopilotSelectionRequiresVictimSafetyAndEndpoint(t *testing.T) {

@@ -48,14 +48,14 @@ type Capability struct {
 }
 
 var (
-	goos              = runtime.GOOS
-	isPrivileged      = privileged
-	listTools         = toolchain.ListTools
-	loadConfig        = config.Load
-	monitorSupported  = monitor.CheckSupport
-	monitorInterfaces = monitor.FindInterfaces
+	goos               = runtime.GOOS
+	isPrivileged       = privileged
+	listTools          = toolchain.ListTools
+	loadConfig         = config.Load
+	monitorSupported   = monitor.CheckSupport
+	monitorInterfaces  = monitor.FindInterfaces
 	monitorUSBAdapters = monitor.USBAdapters
-	otherInterfaces   = alternateInterfaces
+	otherInterfaces    = alternateInterfaces
 )
 
 // usbVendorBrands maps normalized USB vendor IDs to human-readable brand

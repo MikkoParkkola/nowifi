@@ -31,6 +31,7 @@ import (
 	"github.com/MikkoParkkola/nowifi/internal/platform"
 	"github.com/MikkoParkkola/nowifi/internal/privilege"
 	"github.com/MikkoParkkola/nowifi/internal/techniques"
+	"github.com/MikkoParkkola/nowifi/internal/telemetry"
 	"github.com/MikkoParkkola/nowifi/internal/tunnel"
 )
 
@@ -126,7 +127,10 @@ type Config struct {
 	// programmatic legacy behavior; the CLI always sets this explicitly.
 	Autopilot        bool
 	ApprovalRequired bool
-	Approve          func(techniques.BypassTechniqueInfo) bool
+	// Rankings holds community win rates from opt-in telemetry, fetched once
+	// per autopilot run by selectAutopilotRunners. Nil means no bias.
+	Rankings *telemetry.Rankings
+	Approve  func(techniques.BypassTechniqueInfo) bool
 	// CAPPORTURL is the RFC 8908 captive-portal API endpoint, typically
 	// discovered via DHCP option 114 or router advertisement option 37.
 	// Empty string means CAPPORT API is unavailable for this network.
