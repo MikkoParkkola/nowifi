@@ -6,12 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-29
+
 ### Fixed
 
 - The daily heartbeat counts as sent only once it has arrived, so a quick
   command or a run without a connection no longer loses that day.
 - Technique counts include runs made earlier on the day of a report, and a
   report cut off halfway no longer counts the same day twice.
+
+## [0.18.0] - 2026-12-28
+
+### Added
+
+- Guided first run in the dashboard and with `nowifi setup --wizard`, and one
+  **Connect me** button.
+- `nowifi portal login` checks a portal login before storing it, and
+  `nowifi watch` uses it to sign in again when a session ends.
+- `nowifi status` names one of four states and the next command to run.
+- `nowifi update` upgrades in place after checking checksum and signature.
+- Homebrew cask, and a list of 10,000 common passwords for offline checks.
+- Preflight says whether an attached USB Wi-Fi adapter supports monitor mode.
+
+### Changed
+
+- Released builds send one anonymous heartbeat a day; `NO_TELEMETRY`,
+  `DO_NOT_TRACK` or `NOWIFI_NO_TELEMETRY` turns it off.
 
 ## [0.17.0] - 2026-12-28
 
