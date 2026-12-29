@@ -18,7 +18,7 @@ package heartbeat
 // empty + errors <= calls. For a technique, calls counts recorded outcomes,
 // errors the failed ones, and empty is unused (always 0). The event carries a
 // random 16-hex nonce; re-sending a day would double-count, so the watermark
-// (usage-last-send) only advances once every pending day was posted.
+// (usage-last-send) moves to the end of each day as soon as it was posted.
 
 import (
 	"context"
@@ -34,11 +34,9 @@ import (
 )
 
 const (
-	// usageLastSendFile records the watermark: outcomes recorded after it are
+	// usageLastSendFile records the watermark: outcomes recorded from it on are
 	// pending and will be reported on the next daily send.
 	usageLastSendFile = "usage-last-send"
-	// usageMaxPosts bounds the requests of one send (one per completed day).
-	usageMaxPosts = 14
 	// usageMaxCount matches the receiver's wire limit for one count.
 	usageMaxCount = 99999
 )
@@ -71,11 +69,7 @@ func sendUsage(ctx context.Context, url, dir, id string, created bool) {
 	if len(days) == 0 {
 		return
 	}
-	sent := 0
 	for _, day := range days {
-		if sent >= usageMaxPosts {
-			break
-		}
 		body, err := json.Marshal(usageRequest{
 			Project:    projectID,
 			Event:      "usage",
@@ -91,13 +85,9 @@ func sendUsage(ctx context.Context, url, dir, id string, created bool) {
 			log.Printf("telemetry: usage send for %s failed: %v", day.name, err)
 			return
 		}
-		sent++
-	}
-	// Advance the watermark only when every pending day went out; a partial
-	// send is retried wholesale the next day, and the receiver deduplicates
-	// nothing, so the watermark is what keeps counts from doubling.
-	if sent == len(days) {
-		writeWatermark(dir, heartbeatNow())
+		// Advance day by day to the end of the day just sent: a send cut off
+		// halfway never repeats a day, and runs recorded today stay pending.
+		writeWatermark(dir, day.end)
 	}
 }
 
@@ -110,14 +100,15 @@ func readWatermark(dir string) time.Time {
 	return time.Time{}
 }
 
-func writeWatermark(dir string, now time.Time) {
-	_ = writeState(dir+"/"+usageLastSendFile, []byte(now.UTC().Format(time.RFC3339)))
+func writeWatermark(dir string, at time.Time) {
+	_ = writeState(dir+"/"+usageLastSendFile, []byte(at.UTC().Format(time.RFC3339)))
 }
 
 // usageDay is one completed day's wire string.
 type usageDay struct {
 	name  string
 	usage string
+	end   time.Time // the next day's midnight, UTC
 }
 
 // aggregateUsage groups outcomes by UTC day for completed days (strictly
@@ -133,7 +124,7 @@ func aggregateUsage(entries []history.Entry, after, now time.Time) []usageDay {
 		if !day.Before(today) || day.Before(oldest) {
 			continue
 		}
-		if !after.IsZero() && !e.RecordedAt.After(after) {
+		if !after.IsZero() && e.RecordedAt.Before(after) {
 			continue
 		}
 		if e.Method == "" {
@@ -181,7 +172,8 @@ func aggregateUsage(entries []history.Entry, after, now time.Time) []usageDay {
 			}
 			usage += method + ":" + strconv.Itoa(c.calls) + ":0:" + strconv.Itoa(c.errors)
 		}
-		out = append(out, usageDay{name: name, usage: usage})
+		start, _ := time.Parse(dayLayout, name)
+		out = append(out, usageDay{name: name, usage: usage, end: start.AddDate(0, 0, 1)})
 	}
 	return out
 }

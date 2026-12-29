@@ -180,18 +180,22 @@ func TestFireReportsCompletedDaysOfTechniqueOutcomes(t *testing.T) {
 		t.Fatalf("same-day rerun sent %d extra requests", got-3)
 	}
 
-	// Days are drained: the next-day run sends only the heartbeat.
+	// Drained days stay drained: the next-day run sends the heartbeat and the
+	// 28th, whose run was made before that day's report.
 	setClock(t, time.Date(2026, 12, 29, 11, 0, 0, 0, time.UTC))
 	fire(context.Background(), "v0.18.0", srv.URL)
-	if got := len(*bodies); got != 4 {
-		t.Fatalf("drained run: got %d requests, want 4 (heartbeat only)", got)
+	if got := len(*bodies); got != 5 {
+		t.Fatalf("next-day run: got %d requests, want 5 (heartbeat + 28th)", got)
 	}
 	var hb map[string]string
 	if err := json.Unmarshal([]byte((*bodies)[3]), &hb); err != nil {
 		t.Fatalf("decode heartbeat: %v", err)
 	}
 	if hb["event"] != "heartbeat" {
-		t.Fatalf("expected only a heartbeat after the watermark drained: %v", hb)
+		t.Fatalf("the next-day run must start with a heartbeat: %v", hb)
+	}
+	if last := (*bodies)[4]; !strings.Contains(last, `"usage_day":"2026-12-28"`) {
+		t.Fatalf("the next-day run must report the 28th: %s", last)
 	}
 }
 
@@ -228,6 +232,76 @@ func TestAggregateUsageCapsAndSorts(t *testing.T) {
 	}
 	if days[0].usage != "alpha:2:0:1,zeta:1:0:0" {
 		t.Fatalf("usage %q", days[0].usage)
+	}
+}
+
+func TestDayIsClaimedOnlyByAnArrivedHeartbeat(t *testing.T) {
+	dir := setStateDir(t)
+	at := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	setClock(t, at)
+	srv, bodies := captureServer(t)
+
+	// The program exits before the background send runs.
+	sendAsync = func(func()) {}
+	fire(context.Background(), "v0.18.0", srv.URL)
+	if !dueForSend(dir, at) {
+		t.Fatal("a send cut off by program exit must not use up the day")
+	}
+
+	// No connection: the receiver cannot be reached.
+	sendAsync = func(fn func()) { fn() }
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	fire(context.Background(), "v0.18.0", down.URL)
+	if !dueForSend(dir, at) {
+		t.Fatal("a failed send must not use up the day")
+	}
+
+	fire(context.Background(), "v0.18.0", srv.URL)
+	if len(*bodies) != 1 || dueForSend(dir, at) {
+		t.Fatalf("an arrived heartbeat must claim the day; requests %d", len(*bodies))
+	}
+}
+
+func TestUsageReportsEveryRunExactlyOnce(t *testing.T) {
+	dir := setStateDir(t)
+	setHome(t, dir)
+	var usage []string
+	failOn := "2026-12-27"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got usageRequest
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		if got.Event == "usage" {
+			if got.UsageDay == failOn {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			usage = append(usage, got.UsageDay+" "+got.Usage)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	if err := writeState(filepath.Join(dir, installIDFile), []byte(strings.Repeat("9", 32))); err != nil {
+		t.Fatalf("seed install id: %v", err)
+	}
+	run := func(day, hour int) history.Entry {
+		return history.Entry{NetworkKey: strings.Repeat("a", 64), Method: "ipv6_bypass", Stage: "execution", Success: true,
+			RecordedAt: time.Date(2026, 12, day, hour, 0, 0, 0, time.UTC)}
+	}
+	// 28 December holds a run before that day's send and one after it.
+	writeHistory(t, dir, []history.Entry{run(26, 8), run(27, 8), run(28, 8), run(28, 12)})
+
+	setClock(t, time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC))
+	fire(context.Background(), "v0.18.0", srv.URL) // 26 arrives, 27 fails
+	failOn = ""
+	setClock(t, time.Date(2026, 12, 29, 10, 30, 0, 0, time.UTC))
+	fire(context.Background(), "v0.18.0", srv.URL)
+	setClock(t, time.Date(2026, 12, 30, 11, 0, 0, 0, time.UTC))
+	fire(context.Background(), "v0.18.0", srv.URL)
+
+	want := "2026-12-26 ipv6_bypass:1:0:0|2026-12-27 ipv6_bypass:1:0:0|2026-12-28 ipv6_bypass:2:0:0"
+	if got := strings.Join(usage, "|"); got != want {
+		t.Fatalf("usage reports\n got %s\nwant %s", got, want)
 	}
 }
 
