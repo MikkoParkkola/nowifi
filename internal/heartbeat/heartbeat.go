@@ -95,8 +95,8 @@ type heartbeatPayload struct {
 // Heartbeat fires the daily anonymous heartbeat and returns immediately; the
 // send runs in a detached goroutine. It does nothing when suppressed: no
 // dial, and no install id or daily-slot file. When it does send, it claims
-// the daily slot synchronously (writes the timestamp before dispatching) so
-// the at-most-one-per-24h cap holds even when the collector is unreachable.
+// the day only once the receiver accepted the heartbeat, so a run without a
+// connection leaves the next run to try again.
 // Pass a non-cancellable context (context.Background()) so a fast-exiting
 // command does not abort the send mid-flight; the bounded client timeout is
 // the only deadline that matters.
@@ -123,6 +123,10 @@ func fire(ctx context.Context, version, url string) {
 		return
 	}
 	id, installed, created := installIdentity(dir, heartbeatNow())
+	if created {
+		// History recorded under a previous id never counts for the new one.
+		writeWatermark(dir, heartbeatNow())
+	}
 	machine := ""
 	if home, err := os.UserHomeDir(); err == nil {
 		machine = machineID(home)
@@ -134,7 +138,7 @@ func fire(ctx context.Context, version, url string) {
 			return
 		}
 		_ = markSent(dir, heartbeatNow())
-		sendUsage(ctx, url, dir, id, created)
+		sendUsage(ctx, url, dir, id)
 	})
 }
 
@@ -203,7 +207,11 @@ func send(ctx context.Context, url string, p heartbeatPayload) error {
 func postJSON(ctx context.Context, url string, body []byte) error {
 	client := heartbeatClient
 	if client == nil {
-		client = &http.Client{Timeout: 3 * time.Second}
+		client = &http.Client{
+			Timeout: 3 * time.Second,
+			// A redirect is not the receiver: report it as a failed send.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {

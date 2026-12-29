@@ -263,6 +263,47 @@ func TestDayIsClaimedOnlyByAnArrivedHeartbeat(t *testing.T) {
 	}
 }
 
+func TestARedirectedHeartbeatIsNotAnArrivedOne(t *testing.T) {
+	dir := setStateDir(t)
+	at := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	setClock(t, at)
+	other, _ := captureServer(t)
+	srv := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusFound))
+	t.Cleanup(srv.Close)
+
+	fire(context.Background(), "v0.18.0", srv.URL)
+	if !dueForSend(dir, at) {
+		t.Fatal("a redirected heartbeat must not use up the day")
+	}
+}
+
+func TestANewInstallIDNeverReportsOlderHistory(t *testing.T) {
+	dir := setStateDir(t)
+	setHome(t, dir)
+	srv, bodies := captureServer(t)
+	writeHistory(t, dir, []history.Entry{
+		{NetworkKey: strings.Repeat("a", 64), Method: "ipv6_bypass", Stage: "execution", Success: true, RecordedAt: time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)},
+	})
+	setClock(t, time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC))
+	sendAsync = func(func()) {} // the run that mints the id has no time to send
+	fire(context.Background(), "v0.18.0", srv.URL)
+	sendAsync = func(fn func()) { fn() }
+	fire(context.Background(), "v0.18.0", srv.URL)
+	if len(*bodies) != 1 {
+		t.Fatalf("got %d requests, want the heartbeat only: %v", len(*bodies), *bodies)
+	}
+}
+
+func TestARepeatedUsageDayKeepsItsNonce(t *testing.T) {
+	a, b := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	if n := nonce(a, "2026-12-26"); len(n) != 16 || n != nonce(a, "2026-12-26") {
+		t.Fatalf("nonce %q must be 16 characters and stable", n)
+	}
+	if nonce(a, "2026-12-26") == nonce(a, "2026-12-27") || nonce(a, "2026-12-26") == nonce(b, "2026-12-26") {
+		t.Fatal("days and installs must have their own nonce")
+	}
+}
+
 func TestUsageReportsEveryRunExactlyOnce(t *testing.T) {
 	dir := setStateDir(t)
 	setHome(t, dir)

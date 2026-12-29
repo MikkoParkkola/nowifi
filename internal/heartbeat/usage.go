@@ -16,13 +16,13 @@ package heartbeat
 // Wire shape (contract.json in the worker): one event per completed day,
 // `usage` a comma-separated list of `name:calls:empty:errors`, counts 0..99999,
 // empty + errors <= calls. For a technique, calls counts recorded outcomes,
-// errors the failed ones, and empty is unused (always 0). The event carries a
-// random 16-hex nonce; re-sending a day would double-count, so the watermark
-// (usage-last-send) moves to the end of each day as soon as it was posted.
+// errors the failed ones, and empty is unused (always 0). The watermark
+// (usage-last-send) moves to the end of each day as soon as it was posted, and
+// a day sent again carries the same 16-hex nonce, so readers count it once.
 
 import (
 	"context"
-	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"log"
@@ -57,10 +57,10 @@ type usageCount struct {
 
 // sendUsage reports completed days of method outcomes recorded after the
 // watermark. It is failure-open: any error is swallowed by the caller's
-// goroutine. A fresh install id (minted this run) skips the send, so history
-// recorded under a previous id is never attributed to the new one.
-func sendUsage(ctx context.Context, url, dir, id string, created bool) {
-	if url == "" || created || !hexIDOK(id) {
+// goroutine. Minting an install id sets the watermark, so history recorded
+// under a previous id is never attributed to the new one.
+func sendUsage(ctx context.Context, url, dir, id string) {
+	if url == "" || !hexIDOK(id) {
 		return
 	}
 	after := readWatermark(dir)
@@ -75,7 +75,7 @@ func sendUsage(ctx context.Context, url, dir, id string, created bool) {
 			Event:      "usage",
 			InstallID:  id,
 			UsageDay:   day.name,
-			UsageNonce: nonce(),
+			UsageNonce: nonce(id, day.name),
 			Usage:      day.usage,
 		})
 		if err != nil {
@@ -178,10 +178,9 @@ func aggregateUsage(entries []history.Entry, after, now time.Time) []usageDay {
 	return out
 }
 
-func nonce() string {
-	var buf [8]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "0000000000000000"
-	}
-	return hex.EncodeToString(buf[:])
+// nonce is the same every time one install reports one day, so a report that
+// arrived twice (lost reply, two runs at once) is read as one.
+func nonce(id, day string) string {
+	sum := sha256.Sum256([]byte(id + day))
+	return hex.EncodeToString(sum[:8])
 }
