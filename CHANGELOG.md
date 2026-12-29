@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-29
+
 ### Fixed
 
 - The daily heartbeat counts as sent only once it has arrived, so a quick
