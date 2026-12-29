@@ -14,7 +14,7 @@
 //
 // It is failure-open: any collector timeout, 4xx, or 5xx is swallowed and
 // never reaches the product path — a machine behind a captive portal simply
-// skips the send and tries again the next day. It is opt-out via
+// skips the send and tries again on the next run. It is opt-out via
 // DO_NOT_TRACK, NO_TELEMETRY, and NOWIFI_NO_TELEMETRY, and auto-suppressed
 // for CI, dev builds, and tests. Importing this package performs no network
 // I/O and has no init() effects; nothing is sent until Heartbeat runs.
@@ -95,8 +95,8 @@ type heartbeatPayload struct {
 // Heartbeat fires the daily anonymous heartbeat and returns immediately; the
 // send runs in a detached goroutine. It does nothing when suppressed: no
 // dial, and no install id or daily-slot file. When it does send, it claims
-// the daily slot synchronously (writes the timestamp before dispatching) so
-// the at-most-one-per-24h cap holds even when the collector is unreachable.
+// the day only once the receiver accepted the heartbeat, so a run without a
+// connection leaves the next run to try again.
 // Pass a non-cancellable context (context.Background()) so a fast-exiting
 // command does not abort the send mid-flight; the bounded client timeout is
 // the only deadline that matters.
@@ -107,7 +107,8 @@ func Heartbeat(ctx context.Context, version string) {
 	fire(ctx, version, endpoint())
 }
 
-// fire claims the daily slot and dispatches the heartbeat plus usage report.
+// fire dispatches the heartbeat plus usage report when a day has passed since
+// the last one that arrived.
 // Split from Heartbeat so tests can drive the flow directly: under `go test`
 // suppression is always on.
 func fire(ctx context.Context, version, url string) {
@@ -121,16 +122,23 @@ func fire(ctx context.Context, version, url string) {
 	if !dueForSend(dir, heartbeatNow()) {
 		return
 	}
-	// Claim the slot up-front: failure-open daily cap (one attempt / 24h max).
-	_ = markSent(dir, heartbeatNow())
 	id, installed, created := installIdentity(dir, heartbeatNow())
+	if created {
+		// History recorded under a previous id never counts for the new one.
+		writeWatermark(dir, heartbeatNow())
+	}
 	machine := ""
 	if home, err := os.UserHomeDir(); err == nil {
 		machine = machineID(home)
 	}
 	sendAsync(func() {
-		_ = send(ctx, url, buildPayload(version, id, installed, machine))
-		sendUsage(ctx, url, dir, id, created)
+		// Only an arrived heartbeat claims the day: a quick command can exit
+		// before this runs, and nowifi often runs with no connection yet.
+		if send(ctx, url, buildPayload(version, id, installed, machine)) != nil {
+			return
+		}
+		_ = markSent(dir, heartbeatNow())
+		sendUsage(ctx, url, dir, id)
 	})
 }
 
@@ -199,7 +207,11 @@ func send(ctx context.Context, url string, p heartbeatPayload) error {
 func postJSON(ctx context.Context, url string, body []byte) error {
 	client := heartbeatClient
 	if client == nil {
-		client = &http.Client{Timeout: 3 * time.Second}
+		client = &http.Client{
+			Timeout: 3 * time.Second,
+			// A redirect is not the receiver: report it as a failed send.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {

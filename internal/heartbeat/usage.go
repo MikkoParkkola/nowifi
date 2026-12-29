@@ -16,13 +16,13 @@ package heartbeat
 // Wire shape (contract.json in the worker): one event per completed day,
 // `usage` a comma-separated list of `name:calls:empty:errors`, counts 0..99999,
 // empty + errors <= calls. For a technique, calls counts recorded outcomes,
-// errors the failed ones, and empty is unused (always 0). The event carries a
-// random 16-hex nonce; re-sending a day would double-count, so the watermark
-// (usage-last-send) only advances once every pending day was posted.
+// errors the failed ones, and empty is unused (always 0). The watermark
+// (usage-last-send) moves to the end of each day as soon as it was posted, and
+// a day sent again carries the same 16-hex nonce, so readers count it once.
 
 import (
 	"context"
-	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"log"
@@ -34,11 +34,9 @@ import (
 )
 
 const (
-	// usageLastSendFile records the watermark: outcomes recorded after it are
+	// usageLastSendFile records the watermark: outcomes recorded from it on are
 	// pending and will be reported on the next daily send.
 	usageLastSendFile = "usage-last-send"
-	// usageMaxPosts bounds the requests of one send (one per completed day).
-	usageMaxPosts = 14
 	// usageMaxCount matches the receiver's wire limit for one count.
 	usageMaxCount = 99999
 )
@@ -59,10 +57,10 @@ type usageCount struct {
 
 // sendUsage reports completed days of method outcomes recorded after the
 // watermark. It is failure-open: any error is swallowed by the caller's
-// goroutine. A fresh install id (minted this run) skips the send, so history
-// recorded under a previous id is never attributed to the new one.
-func sendUsage(ctx context.Context, url, dir, id string, created bool) {
-	if url == "" || created || !hexIDOK(id) {
+// goroutine. Minting an install id sets the watermark, so history recorded
+// under a previous id is never attributed to the new one.
+func sendUsage(ctx context.Context, url, dir, id string) {
+	if url == "" || !hexIDOK(id) {
 		return
 	}
 	after := readWatermark(dir)
@@ -71,17 +69,13 @@ func sendUsage(ctx context.Context, url, dir, id string, created bool) {
 	if len(days) == 0 {
 		return
 	}
-	sent := 0
 	for _, day := range days {
-		if sent >= usageMaxPosts {
-			break
-		}
 		body, err := json.Marshal(usageRequest{
 			Project:    projectID,
 			Event:      "usage",
 			InstallID:  id,
 			UsageDay:   day.name,
-			UsageNonce: nonce(),
+			UsageNonce: nonce(id, day.name),
 			Usage:      day.usage,
 		})
 		if err != nil {
@@ -91,13 +85,9 @@ func sendUsage(ctx context.Context, url, dir, id string, created bool) {
 			log.Printf("telemetry: usage send for %s failed: %v", day.name, err)
 			return
 		}
-		sent++
-	}
-	// Advance the watermark only when every pending day went out; a partial
-	// send is retried wholesale the next day, and the receiver deduplicates
-	// nothing, so the watermark is what keeps counts from doubling.
-	if sent == len(days) {
-		writeWatermark(dir, heartbeatNow())
+		// Advance day by day to the end of the day just sent: a send cut off
+		// halfway never repeats a day, and runs recorded today stay pending.
+		writeWatermark(dir, day.end)
 	}
 }
 
@@ -110,14 +100,15 @@ func readWatermark(dir string) time.Time {
 	return time.Time{}
 }
 
-func writeWatermark(dir string, now time.Time) {
-	_ = writeState(dir+"/"+usageLastSendFile, []byte(now.UTC().Format(time.RFC3339)))
+func writeWatermark(dir string, at time.Time) {
+	_ = writeState(dir+"/"+usageLastSendFile, []byte(at.UTC().Format(time.RFC3339)))
 }
 
 // usageDay is one completed day's wire string.
 type usageDay struct {
 	name  string
 	usage string
+	end   time.Time // the next day's midnight, UTC
 }
 
 // aggregateUsage groups outcomes by UTC day for completed days (strictly
@@ -133,7 +124,7 @@ func aggregateUsage(entries []history.Entry, after, now time.Time) []usageDay {
 		if !day.Before(today) || day.Before(oldest) {
 			continue
 		}
-		if !after.IsZero() && !e.RecordedAt.After(after) {
+		if !after.IsZero() && e.RecordedAt.Before(after) {
 			continue
 		}
 		if e.Method == "" {
@@ -181,15 +172,15 @@ func aggregateUsage(entries []history.Entry, after, now time.Time) []usageDay {
 			}
 			usage += method + ":" + strconv.Itoa(c.calls) + ":0:" + strconv.Itoa(c.errors)
 		}
-		out = append(out, usageDay{name: name, usage: usage})
+		start, _ := time.Parse(dayLayout, name)
+		out = append(out, usageDay{name: name, usage: usage, end: start.AddDate(0, 0, 1)})
 	}
 	return out
 }
 
-func nonce() string {
-	var buf [8]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "0000000000000000"
-	}
-	return hex.EncodeToString(buf[:])
+// nonce is the same every time one install reports one day, so a report that
+// arrived twice (lost reply, two runs at once) is read as one.
+func nonce(id, day string) string {
+	sum := sha256.Sum256([]byte(id + day))
+	return hex.EncodeToString(sum[:8])
 }

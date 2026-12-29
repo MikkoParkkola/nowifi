@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The daily heartbeat counts as sent only once it has arrived, so a quick
+  command or a run without a connection no longer loses that day.
+- Technique counts include runs made earlier on the day of a report, and a
+  report cut off halfway no longer counts the same day twice.
+
 ## [0.17.0] - 2026-12-28
 
 ### Security
