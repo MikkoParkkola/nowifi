@@ -46,7 +46,7 @@ draw_dashboard() {
     echo -e "${BORDER}│${NC} ${CYAN} | '_ \\ / _ \\ \\ /\\ / / | |_| |${NC}                                         ${BORDER}│${NC}"
     echo -e "${BORDER}│${NC} ${CYAN} | | | | (_) \\ V  V /| |  _| |${NC}                                         ${BORDER}│${NC}"
     echo -e "${BORDER}│${NC} ${CYAN} |_| |_|\\___/ \\_/\\_/ |_|_| |_|${NC}                                         ${BORDER}│${NC}"
-    echo -e "${BORDER}│${NC} ${DIM}No WiFi? Now WiFi.${NC}  ${WHITE}v0.18.0${NC}                                          ${BORDER}│${NC}"
+    echo -e "${BORDER}│${NC} ${DIM}No WiFi? Now WiFi.${NC}  ${WHITE}v0.18.1${NC}                                          ${BORDER}│${NC}"
     echo -e "${BORDER}╰────────────────────────────────────────────────────────────────────────╯${NC}"
 
     # System + Network panels
