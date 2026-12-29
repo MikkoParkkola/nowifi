@@ -24,6 +24,7 @@ import (
 func setStateDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	setHome(t, dir) // the shared machine id lives in the home directory
 	stateDirOverride = dir
 	t.Cleanup(func() { stateDirOverride = "" })
 	sendAsync = func(fn func()) { fn() }
