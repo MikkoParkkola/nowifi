@@ -607,6 +607,29 @@ func TestFingerprintPortal_Mikrotik(t *testing.T) {
 	}
 }
 
+// Issue #98: Ruijie/Reyee cloud wifidog portal redirected with a /login path
+// and an empty body; it was reported as mikrotik.
+func TestFingerprintPortal_RuijieWifidogRedirect(t *testing.T) {
+	info := &PortalInfo{}
+	url := "https://portal-eu.ruijienetworks.com/auth/wifidogAuth/login/?gw_id=984a6b9da956" +
+		"&gw_address=10.0.0.1&gw_port=2060&ip=10.0.0.162&mac=50:5a:65:25:4f:57" +
+		"&ssid=VLAN233&ustate=0&mac_req=1&v=2"
+	fingerprintPortal(info, "", url, http.Header{})
+	if info.Vendor != "ruijie" {
+		t.Errorf("Vendor = %q, want ruijie", info.Vendor)
+	}
+}
+
+// A bare /login path with no vendor markers must stay unidentified instead of
+// defaulting to mikrotik.
+func TestFingerprintPortal_BareLoginPathIsUnknown(t *testing.T) {
+	info := &PortalInfo{}
+	fingerprintPortal(info, "", "http://10.0.0.1/login", http.Header{})
+	if info.Vendor != "" {
+		t.Errorf("Vendor = %q, want empty", info.Vendor)
+	}
+}
+
 func TestFingerprintPortal_Fortinet(t *testing.T) {
 	info := &PortalInfo{}
 	body := `<html><body><div class="ftnt_login">FortiGate Auth</div></body></html>`
@@ -803,7 +826,7 @@ func TestVendorSignatures_Inflight(t *testing.T) {
 }
 
 func TestVendorSignatures_Defined(t *testing.T) {
-	expectedVendors := []string{"cisco_meraki", "aruba", "ruckus", "unifi", "mikrotik", "fortinet"}
+	expectedVendors := []string{"cisco_meraki", "aruba", "ruckus", "unifi", "mikrotik", "ruijie", "fortinet"}
 	for _, v := range expectedVendors {
 		sig, ok := vendorSignatures[v]
 		if !ok {
