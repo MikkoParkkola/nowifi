@@ -124,9 +124,17 @@ var vendorSignatures = map[string]vendorSignature{
 		HeaderPatterns: []string{"X-UniFi", "ubnt"},
 	},
 	"mikrotik": {
-		URLPatterns:    []string{"/login", "mikrotik"},
+		// No bare "/login": nearly every vendor's portal path ends in it,
+		// and it alone reached the score-2 threshold (issue #98 mislabeled
+		// a Ruijie wifidog portal as mikrotik).
+		URLPatterns:    []string{"/login?dst=", "/login?popup=", "mikrotik", "routeros"},
 		HTMLMarkers:    []string{"mikrotik", "routeros"},
 		HeaderPatterns: []string{"Mikrotik"},
+	},
+	"ruijie": {
+		URLPatterns:    []string{"ruijienetworks.com", "/auth/wifidogauth/", "wifidogauth"},
+		HTMLMarkers:    []string{"ruijie", "reyee", "wifidog"},
+		HeaderPatterns: nil,
 	},
 	"fortinet": {
 		URLPatterns:    []string{"/fgtauth", "fortinet"},
